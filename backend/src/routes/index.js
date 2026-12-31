@@ -20,7 +20,7 @@ import { capabilities, describeCapabilities, TRADING_MODES, AUTHORITIES } from "
 const PASSPHRASE_VENUES = new Set(["okx", "kucoin"]);
 import {
   allMovers,
-  bestPair,
+  bestPair, listedTicker,
   cache,
   chainVolume,
   cmcQuotes,
@@ -193,13 +193,15 @@ publicRouter.get("/markets/search", market(async (req, res) => {
   res.json([...listed, ...(onchain ?? [])]);
 }));
 
-/** Best available pair for a symbol, optionally pinned to one chain. */
+/** The exchange price for a symbol, or its deepest pool when a chain is named. */
 publicRouter.get("/markets/quote", market(async (req, res) => {
   const symbol = String(req.query.symbol ?? "").trim();
   if (!symbol) return res.status(400).json({ error: "symbol is required" });
-  const pair = await bestPair(symbol, req.query.chain ? String(req.query.chain) : undefined);
-  if (!pair) return res.status(404).json({ error: `no pair found for ${symbol}` });
-  res.json(pair);
+  const chain = req.query.chain ? String(req.query.chain) : undefined;
+  // Without a chain, a pool found by symbol alone may be an impostor.
+  const quote = chain ? await bestPair(symbol, chain) : await listedTicker(symbol);
+  if (!quote) return res.status(404).json({ error: `no price found for ${symbol}` });
+  res.json(chain ? quote : { symbol: symbol.toUpperCase(), ...quote });
 }));
 
 /** CoinMarketCap quote, used to cross-check a DEX price rather than trust one. */

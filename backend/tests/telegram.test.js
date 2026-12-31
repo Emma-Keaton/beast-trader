@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { config } from "../src/config.js";
 import { dailySummary, handleUpdate, sendDailySummaries, setupBot } from "../src/services/telegram.js";
+import { livePrice, marketSnapshot } from "../src/services/snapshot.js";
 import { alertOrder, alertSettled } from "../src/services/tradealerts.js";
 import { settleOrders } from "../src/services/executor.js";
 import { getSettings, insertRow, putSettings } from "../src/store.js";
@@ -66,6 +67,18 @@ test("every advertised command answers", async () => {
   assert.match(early.text, new RegExp(String(id)));
   assert.equal(appUrl(early), undefined);
   assert.equal(appUrl(await say(id, "/wallet")), "https://app.example/account/wallet");
+});
+
+test("a coin is never priced from a token that only shares its symbol", async () => {
+  // Every exchange is down. The pool search still answers, with an impostor.
+  const fake = { chainId: "solana", dexId: "pumpswap", pairAddress: "P", baseToken: { symbol: "ZZBTC", name: "Fake", address: "A" }, quoteToken: { symbol: "SOL" }, priceUsd: "0.003", liquidity: { usd: 2e6 }, volume: { h24: 1e6 }, priceChange: { h24: 1 } };
+  globalThis.fetch = async (url) => {
+    if (!/dexscreener/.test(String(url))) throw new Error("offline");
+    return new Response(JSON.stringify({ pairs: [fake] }), { headers: { "content-type": "application/json" } });
+  };
+  assert.equal(await marketSnapshot({ symbol: "ZZBTC" }), null);
+  assert.equal(await livePrice("ZZBTC"), null);
+  assert.equal((await marketSnapshot({ symbol: "ZZBTC", chain: "solana" })).price_usd, 0.003, "naming the chain still finds it");
 });
 
 test("a settled trade reports once, and /alerts turns it off", async () => {

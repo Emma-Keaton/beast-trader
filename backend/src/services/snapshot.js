@@ -51,9 +51,9 @@ export async function marketSnapshot(item) {
     };
   }
 
-  // Last resort: a DEX pool, for a listed coin Binance does not carry.
-  const pair = await bestPair(symbol);
-  return pair?.price_usd ? dexSnapshot(item, symbol, pair) : null;
+  // No guess from a pool that merely shares the symbol: anyone can name a token BTC,
+  // and during an exchange outage that token's price would pass for Bitcoin's.
+  return null;
 }
 
 const dexSnapshot = (item, symbol, pair) => ({
@@ -116,12 +116,5 @@ async function recentHistory(symbol) {
 /** Current price for a symbol, used to settle matured paper calls. */
 export async function livePrice(symbol) {
   const b = await listedTicker(symbol).catch(() => null);
-  if (b?.price_usd) return b.price_usd;
-  try {
-    const pair = await bestPair(symbol);
-    if (pair?.price_usd) return pair.price_usd;
-  } catch {
-    return null;
-  }
-  return null;
+  return b?.price_usd ?? null;
 }
