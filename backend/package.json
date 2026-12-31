@@ -18,7 +18,8 @@
     "collect": "node scripts/intraday-collect.js",
     "model:export": "node --env-file-if-exists=.env scripts/model.js export",
     "model:import": "node --env-file-if-exists=.env scripts/model.js import",
-    "privy:setup": "node --env-file-if-exists=.env scripts/privy-setup.js"
+    "privy:setup": "node --env-file-if-exists=.env scripts/privy-setup.js",
+    "cloud:connect": "node scripts/connect-cloud.js"
   },
   "dependencies": {
     "ccxt": "^4.5.84",

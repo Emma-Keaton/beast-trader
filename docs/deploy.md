@@ -6,9 +6,14 @@ here fits the free plans.
 Start in practice mode. `LIVE_TRADING_ENABLED` stays unset until you decide
 otherwise.
 
+**Shortcut:** once the Supabase project (with `schema.sql` run) and the two Vercel projects exist,
+`npm run cloud:connect` in `backend/` does the secret parts of steps 2, 4 and 5: it copies the
+Supabase keys to Vercel, makes the other secrets, starts the scheduler and deploys. It asks for the
+bot token and never shows a secret.
+
 ## 1. Database
 
-1. Create a project at supabase.com. A Frankfurt region sits next to the backend.
+1. Create a project at supabase.com. Choose Ireland (eu-west-1): the backend runs beside it in Dublin.
 2. SQL Editor: paste and run `supabase/schema.sql`. It is safe to run again, and
    it upgrades databases made with earlier versions.
 3. Project Settings > API: copy the project URL and the `service_role` key. That

@@ -3,11 +3,7 @@
 ## To go live in practice mode
 
 - [ ] Replace the bot token, worker key and Turso token used by the earlier version
-- [ ] Create or restore the Supabase project. The one in the local settings no longer exists
-- [ ] Add `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `JWT_SECRET`, `CRON_SECRET` and `CORS_ORIGINS` to
-      `beast-trader-backend` on Vercel. It is deployed and waits for them
-- [ ] Follow [docs/deploy.md](docs/deploy.md), steps 1 to 5
-- [ ] Delete the old `telegram-bot` and `vercel-worker` projects on Vercel
+- [ ] Run `npm run cloud:connect` in `backend/`, with a fresh bot token at hand
 - [ ] See whether OKX, Coinbase and Binance answer from Vercel's servers (step 7)
 
 ## Before real money
