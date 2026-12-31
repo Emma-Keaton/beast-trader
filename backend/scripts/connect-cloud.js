@@ -48,7 +48,8 @@ function askHidden(question) {
   if (!process.stdin.isTTY) return Promise.resolve("");
   const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
   rl._writeToOutput = () => {};
-  process.stdout.write(question);
+  // On a line of its own: readline clears the line it reads from.
+  console.log(question);
   return new Promise((ok) => rl.question("", (a) => (rl.close(), process.stdout.write("\n"), ok(a.trim()))));
 }
 function ask(question) {
@@ -79,7 +80,7 @@ async function main() {
   const cron = secret();
   setEnv("CRON_SECRET", cron);
 
-  const token = await askHidden("\nTelegram bot token from @BotFather (it stays hidden; press Enter to skip): ");
+  const token = await askHidden("\nTelegram bot token from @BotFather (it stays hidden; press Enter to skip). Paste it and press Enter:");
   if (token) {
     if (!/^\d{6,12}:[\w-]{30,}$/.test(token)) throw new Error("That does not look like a bot token. Everything before it was saved; run this again.");
     const me = await fetch(`https://api.telegram.org/bot${token}/getMe`).then((r) => r.json()).catch(() => null);
