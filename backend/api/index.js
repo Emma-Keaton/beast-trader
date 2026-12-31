@@ -10,8 +10,9 @@ async function start() {
   const { productionProblems } = await import("../src/config.js");
   const problems = productionProblems();
   for (const p of problems) console.error(`[config] ${p}`);
-  if (problems.length) return { problems };
+  // Loaded even with settings missing, so that every problem shows on the first try.
   const [{ createApp }, { warmRegistry }] = await Promise.all([import("../src/app.js"), import("../src/ml/strategies.js")]);
+  if (problems.length) return { problems };
   await warmRegistry().catch((err) => console.warn("[registry] warm failed:", err.message));
   return { app: createApp() };
 }
