@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import { Outlet } from "react-router-dom";
 import { api, type Order } from "../lib/api";
 import { useAppState } from "../lib/state";
-import { isOpen, tradeFailed } from "../lib/format";
+import { useCurrency } from "../lib/CurrencyContext";
+import { fmtSigned, isOpen, tradeFailed } from "../lib/format";
 import { useToast } from "../components/Toast";
+import { pnlTone, usePractice } from "../components/PracticeAccount";
 import { TradeRow } from "../components/TradeRow";
 import { PageHead, Tabs } from "../components/Section";
 import { Card, ConfirmModal, Empty, SkeletonRows } from "../components/ui";
@@ -35,6 +37,9 @@ const Failed = () => <p role="alert" className="rounded-control bg-amber-500/10 
 export function OpenTrades() {
   const toast = useToast();
   const { trades, failed, load } = useTrades();
+  const { mode } = useAppState();
+  const { amount } = useCurrency();
+  const { account, load: reprice } = usePractice(mode === "paper");
   const [ask, setAsk] = useState<Order | null>(null);
   const [busy, setBusy] = useState(false);
   const open = (trades ?? []).filter(isOpen);
@@ -52,6 +57,7 @@ export function OpenTrades() {
       setBusy(false);
       setAsk(null);
       void load();
+      void reprice();
     }
   }
 
@@ -60,11 +66,14 @@ export function OpenTrades() {
       <PageHead id="trades" title="Open trades" intro="Coins you hold now. Beast sells each one at its stop loss, its target, or when its time is up." />
       {failed && <Failed />}
       {!trades ? (failed ? null : <SkeletonRows n={3} h="h-16" />) : open.length === 0 ? (
-        <Empty title="No open trades" hint="Beast buys when a strategy sees a good moment. You can also trade a coin yourself from Discover." />
+        <Empty title="No open trades" hint="Beast buys when a strategy sees a good moment. You can also buy a coin yourself from Discover." />
       ) : (
         <Card className="divide-y divide-slate-200 dark:divide-slate-800">
+          {account && account.open.length > 0 && (
+            <p className="flex justify-between gap-3 px-4 py-3 text-sm font-semibold"><span>If you sold everything now</span><span className={`tnum font-mono ${pnlTone(account.open_usd)}`}>{fmtSigned(account.open_usd, amount)}</span></p>
+          )}
           {open.map((o) => (
-            <TradeRow key={o.id} order={o} action={o.status === "filled_paper" || o.status === "filled_live" ? <button type="button" className="btn-secondary shrink-0 !px-4" onClick={() => setAsk(o)}>{o.side === "SELL" ? "End now" : "Sell now"}</button> : undefined} />
+            <TradeRow key={o.id} order={o} now={account?.open.find((x) => x.id === o.id)} action={o.status === "filled_paper" || o.status === "filled_live" ? <button type="button" className="btn-secondary shrink-0 !px-4" onClick={() => setAsk(o)}>{o.side === "SELL" ? "End now" : "Sell now"}</button> : undefined} />
           ))}
         </Card>
       )}

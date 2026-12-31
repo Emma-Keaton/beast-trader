@@ -322,8 +322,11 @@ export const api = {
     request<ResearchNote>("/api/research", { method: "POST", body: JSON.stringify({ symbol, chain }) }),
   signals: () => request<SignalLog[]>("/api/signals"),
   trades: () => request<Order[]>("/api/trades"),
-  execute: (symbol: string, signal: string, chain?: string, address?: string | null) =>
-    request<Order>("/api/trades/execute", { method: "POST", body: JSON.stringify({ symbol, signal, chain, address }) }),
+  /** `amount_usd` works in practice only. Real trades follow the Trading rules. */
+  execute: (symbol: string, signal: string, chain?: string, address?: string | null, amount_usd?: number) =>
+    request<Order>("/api/trades/execute", { method: "POST", body: JSON.stringify({ symbol, signal, chain, address, amount_usd }) }),
+  practice: () => request<PracticeAccount>("/api/practice"),
+  setPractice: (start_usd: number) => request<PracticeAccount>("/api/practice", { method: "PUT", body: JSON.stringify({ start_usd }) }),
   settings: () => request<DeviceSettings>("/api/settings"),
   saveSettings: (s: Partial<Omit<DeviceSettings, "exchanges">> & { exchanges?: Record<string, { apiKey?: string; apiSecret?: string; passphrase?: string }> }) =>
     request<DeviceSettings>("/api/settings", { method: "PUT", body: JSON.stringify(s) }),
@@ -563,6 +566,24 @@ export interface SignalLog {
   confidence: number;
   data_json: ResearchNote;
   created_at: string;
+}
+
+/** Pretend money, in US dollars. Profits are after costs. */
+export interface PracticeAccount {
+  start_usd: number;
+  since: string | null;
+  value_usd: number;
+  cash_usd: number;
+  in_trades_usd: number;
+  finished_usd: number;
+  open_usd: number;
+  result_usd: number;
+  result_pct: number;
+  finished: number;
+  won: number;
+  open: { id: string; price: number; pnl_usd: number; pnl_pct: number }[];
+  unpriced: number;
+  limits: { min: number; max: number };
 }
 
 export interface Order {

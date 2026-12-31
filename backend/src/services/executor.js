@@ -5,6 +5,7 @@ import { checkPrerequisites, describeFailures } from "./gate.js";
 import { placeOrder, tradingPair } from "./exchange.js";
 import { capabilities } from "./capabilities.js";
 import { chainBreaker } from "../ml/chains.js";
+import { PRACTICE, practiceCap, practiceCash } from "./practiceAccount.js";
 import { executeOnchain } from "./onchain/trade.js";
 import { resolveHorizonMs } from "../ml/paper.js";
 import { everyRow, findRows, getSettings, insertRow, listCollection, updateRow, updateWhere } from "../store.js";
@@ -67,7 +68,9 @@ export async function liveRisk(deviceId, now = Date.now()) {
 export function planOrder(snapshot, prediction, risk) {
   if (!snapshot.price_usd || prediction.signal === "HOLD") return null;
   const cap = risk?.max_order_usd ?? config.maxOrderUsd;
-  const budget = Math.min(cap, config.maxOrderUsd);
+  const budget = (risk?.trading_mode || config.tradingMode) === "live"
+    ? Math.min(cap, config.maxOrderUsd)
+    : practiceCap(cap, risk, snapshot.source === "dexscreener");
   const side = prediction.signal === "LONG" ? "BUY" : "SELL";
 
   // Continuous sizing: a 70%-confident call gets more size than a 56% one.
@@ -270,6 +273,15 @@ export async function executeOrder(deviceId, plan, opts = {}) {
     return { ...row, ...patch };
   }
 
+  // Practice money runs out like real money does.
+  const cash = await practiceCash(deviceId);
+  if (cash < PRACTICE.minTrade) {
+    return insertRow("orders", { device_id: deviceId, ...plan, status: "blocked", note: "all your practice money is in open trades" });
+  }
+  if (plan.notional_usd > cash) {
+    const notional = Math.floor(cash * 100) / 100;
+    plan = { ...plan, notional_usd: notional, qty: Number((notional / plan.limit_price).toFixed(8)) };
+  }
   const fillPrice = plan.limit_price;
   // When this position is marked to market. Without it the order is a display
   // row forever — no outcome, so nothing to train on, and no realised P&L.
@@ -338,7 +350,7 @@ export async function settleOrders(deviceId, pricesFn) {
  * jobs reaching the same trade record it once.
  * @returns whether this call was the one that closed it
  */
-export async function settleOrder(o, exit, { why = null, cost = 0.002 } = {}) {
+export async function settleOrder(o, exit, { why = null, cost = 0.002, quiet = false } = {}) {
   const dir = o.side === "BUY" ? 1 : -1;
   const net = dir * (exit / Number(o.filled_price ?? o.limit_price) - 1) - cost;
   const result = {
@@ -354,7 +366,7 @@ export async function settleOrder(o, exit, { why = null, cost = 0.002 } = {}) {
   // The safety stop is not told: it is shared by everyone, and one person's
   // practice losses must never halt another person's live trading.
   if (o.source_id) await creditSource(o.source_id, net);
-  await alertSettled(o.device_id, { ...o, ...result });
+  if (!quiet) await alertSettled(o.device_id, { ...o, ...result });
   return true;
 }
 

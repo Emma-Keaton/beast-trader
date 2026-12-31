@@ -23,6 +23,7 @@ import { planOrder, executeOrder, liveRisk } from "./executor.js";
 import { alertOrder, alertProposal } from "./tradealerts.js";
 import { findRows, getSettings, insertRow } from "../store.js";
 import { PROPOSAL_STATUS, buildProposal, isLive } from "./assisted.js";
+import { PRACTICE, practiceCash } from "./practiceAccount.js";
 import { skipReason } from "./onchain/trade.js";
 import { capabilities } from "./capabilities.js";
 
@@ -104,6 +105,8 @@ export async function considerPick({ deviceId, pick, settings, snapshotFn = mark
   // Practice obeys the same number of open trades live trading would.
   const open = (await Promise.all(["filled_paper", "filled_live"].map((status) => findRows("orders", { device_id: deviceId, status, mode }, { limit: 100 })))).flat();
   if (open.length >= risk.maxOpenPositions + (mode === "paper" ? PRACTICE_EXTRA_POSITIONS : 0)) return { action: "skipped", reasons: ["you already have as many open trades as your risk setting allows"] };
+
+  if (mode === "paper" && (await practiceCash(deviceId, settings)) < PRACTICE.minTrade) return { action: "skipped", reasons: ["all your practice money is in open trades"] };
 
   if (mode === "live") {
     const asked = await findRows("proposals", { device_id: deviceId, symbol: plan.symbol }, { limit: 20 });

@@ -18,7 +18,7 @@ import { profileFor } from "../ml/chains.js";
 import { TtlCache } from "../core/cache.js";
 import { everyRow, findRows, insertNew, insertRow, loadState, saveState, updateWhere } from "../store.js";
 import { UNIVERSE, listedCoins, market, moodHistory } from "./bars.js";
-import { pairByAddress } from "./data.js";
+import { listedTicker, pairByAddress } from "./data.js";
 import { pickedCoins } from "./performers.js";
 import { gather, priceIsOff, readEvidence } from "./evidence.js";
 import { sourceRecord, updateSourceRecord } from "./sourceRecord.js";
@@ -321,7 +321,8 @@ export async function scan(opts = {}) {
 /** Live price of a listed or on-chain coin. */
 export async function priceNow({ venue, chain, symbol, token_mint }) {
   if (venue === "dex") return (await pairByAddress(chain, token_mint))?.price_usd ?? null;
-  return (await listedCoins())[symbol]?.price ?? null;
+  // The list does not hold every coin a person may buy. Without a price, a stop loss never fires.
+  return (await listedCoins().catch(() => ({})))[symbol]?.price ?? (await listedTicker(symbol))?.price_usd ?? null;
 }
 
 export async function settle({ priceOf = priceNow, now = Date.now() } = {}) {

@@ -8,13 +8,13 @@ export const FEATURES = [
   {
     id: "home", path: "/", title: "Home",
     what: "The short version of everything: how your practice is going, what Beast bought, and anything that needs you.",
-    how: "You start with practice money at real prices, so nothing you own is at risk.",
-    use: "Look here first. If something is waiting for you, it is at the top.",
+    how: "You start with $1,000 of practice money at real prices, so nothing you own is at risk. Tap Change balance to choose another amount and start again.",
+    use: "Look here first. It shows what your balance is worth now, and anything waiting for you is at the top.",
   },
   {
     id: "coins", path: "/discover", title: "Find coins",
     what: "See which coins rose the most in the last 24 hours or 7 days, or search for any coin.",
-    how: "Tap Let Beast trade it, and the AI adds that coin to the ones it looks at. It does not buy straight away: it waits until one of its strategies sees a good moment.",
+    how: "Tap Let Beast trade it, and the AI adds that coin to the ones it looks at. It does not buy straight away: it waits until one of its strategies sees a good moment. In practice, Buy now gets you a coin at once, for the amount you choose.",
     use: "Pick a few coins, or none: Beast also has its own list. A coin that is rising fast can fall just as fast.",
   },
   {
@@ -51,7 +51,7 @@ export const FEATURES = [
     id: "trades", path: "/trades/open", title: "Your trades",
     what: "Everything you hold now, and how every finished trade turned out.",
     how: "Each trade has a stop loss, a price where it is sold to limit the damage, and a target, where it is sold for a profit. Beast watches both every minute.",
-    use: "Tap Sell now to end a trade early. Finished trades show what you made or lost after fees.",
+    use: "In practice you see what each open trade would make if sold now. Tap Sell now to end one early. Finished trades show what you made or lost after fees.",
   },
   {
     id: "wallet", path: "/account/wallet", title: "Trading wallet",

@@ -7,6 +7,7 @@ import { fmtSigned, isOpen } from "../lib/format";
 import { useAppState } from "../lib/state";
 import { SetupChecklist, TourCard } from "../components/Onboarding";
 import { PracticeProgress } from "../components/Practice";
+import { PracticeCard, usePractice } from "../components/PracticeAccount";
 import { PageHead } from "../components/Section";
 import { TradeRow } from "../components/TradeRow";
 import { Card, Empty, SkeletonRows } from "../components/ui";
@@ -17,10 +18,13 @@ export default function Home() {
   const [trades, setTrades] = useState<Order[] | null>(null);
   const [report, setReport] = useState<StrategyReport | null>(null);
   const [failed, setFailed] = useState(false);
+  const [picks, setPicks] = useState<number | null>(null);
+  const practising = mode === "paper";
+  const { account, setAccount } = usePractice(practising);
 
   useEffect(() => {
     const load = () =>
-      Promise.all([api.trades().then(setTrades), api.strategies().then(setReport)]).then(() => setFailed(false)).catch(() => setFailed(true));
+      Promise.all([api.trades().then(setTrades), api.strategies().then(setReport), api.watchlist().then((w) => setPicks(w.filter((x) => x.trade).length))]).then(() => setFailed(false)).catch(() => setFailed(true));
     void load();
     const t = setInterval(load, 60_000);
     return () => clearInterval(t);
@@ -46,13 +50,17 @@ export default function Home() {
 
       <TourCard />
 
-      <Card className="p-5">
-        <p className="muted-caption">{live ? "Real money result so far" : "Practice result so far"}</p>
+      {practising ? (
+        <PracticeCard account={account} report={report} picks={picks}
+          onAccount={(a) => { setAccount(a); void api.trades().then(setTrades).catch(() => {}); }}
+          onAutopilot={(on) => setReport((r) => r && { ...r, autopilot: on })} />
+      ) : live ? <Card className="p-5">
+        <p className="muted-caption">Real money result so far</p>
         <p className={`tnum mt-1 font-mono text-3xl font-semibold ${total > 0 ? "text-green-600 dark:text-bull" : total < 0 ? "text-red-600 dark:text-bear" : ""}`}>{trades ? fmtSigned(total, amount) : "…"}</p>
         <p className="muted-caption mt-1">
-          {!trades ? "Loading" : done.length || open.length ? `${done.length} finished, ${open.length} still open${live ? "" : ". This is pretend money at real prices."}` : live ? "No real trades yet." : "Nothing bought yet. Beast waits for a good moment, which can take a day or two."}
+          {!trades ? "Loading" : done.length || open.length ? `${done.length} finished, ${open.length} still open` : "No real trades yet."}
         </p>
-      </Card>
+      </Card> : null}
 
       {report && !live && <PracticeProgress practice={report.practice} />}
       <SetupChecklist proven={Boolean(report?.practice.proven)} />
@@ -65,7 +73,7 @@ export default function Home() {
         {!trades ? (
           failed ? null : <SkeletonRows n={2} h="h-16" />
         ) : open.length ? (
-          <Card className="divide-y divide-slate-200 dark:divide-slate-800">{open.slice(0, 4).map((o) => <TradeRow key={o.id} order={o} />)}</Card>
+          <Card className="divide-y divide-slate-200 dark:divide-slate-800">{open.slice(0, 4).map((o) => <TradeRow key={o.id} order={o} now={account?.open.find((x) => x.id === o.id)} />)}</Card>
         ) : (
           <Empty title="Nothing right now" hint="When Beast buys something, it shows here with the price it plans to sell at." />
         )}

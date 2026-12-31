@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Check, Plus } from "lucide-react";
 import { api, type Period, type Token } from "../lib/api";
 import { useCurrency } from "../lib/CurrencyContext";
+import { useAppState } from "../lib/state";
+import { BuyModal } from "./PracticeAccount";
 import { useToast } from "./Toast";
 import { Card, ChainBadge, CoinLogo, DeltaPill, StarButton, cx } from "./ui";
 
@@ -23,6 +25,8 @@ export function TokenCard({
   period?: Period;
 }) {
   const [busy, setBusy] = useState(false);
+  const [buying, setBuying] = useState(false);
+  const { mode } = useAppState();
   const toast = useToast();
   const { fmt, fmtCompact } = useCurrency();
 
@@ -90,6 +94,8 @@ export function TokenCard({
       >
         {picked ? <><Check size={14} /> Beast may trade it</> : <><Plus size={14} /> Let Beast trade it</>}
       </button>
+      {mode === "paper" && <button type="button" className="mt-2 min-h-10 w-full rounded-full border border-slate-300 px-2 text-xs font-semibold transition hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => setBuying(true)}>Buy now</button>}
+      {buying && <BuyModal token={token} onClose={() => setBuying(false)} />}
     </Card>
   );
 }

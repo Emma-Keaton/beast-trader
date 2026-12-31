@@ -200,6 +200,17 @@ if it did not exist.
 
 Keys and wallet details are never shown. Opening real-money trading stays a server setting.
 
+## The practice balance
+
+Everybody starts with $1,000 of pretend money and can choose from $100 to $100,000 on the
+Home page. A trade uses up part of it, and nothing is bought once it runs out. Exchange
+trades grow with a balance above $1,000; on-chain trades don't, because a pool could not
+fill a large one at the price shown. No automatic trade uses more than a fifth of the balance.
+
+Choosing a new balance sells the open practice trades and starts the profit from zero.
+Finished trades are kept and still count toward unlocking real money, so losses can't be
+wiped away. Profits are after the same costs a real trade would pay.
+
 ## Signing in
 
 People sign in by pressing Start in the bot and opening the app from there. Telegram tells the
