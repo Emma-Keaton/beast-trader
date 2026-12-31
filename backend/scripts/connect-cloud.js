@@ -25,7 +25,13 @@ const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const CRON_SQL = path.join(REPO, "supabase", "cron.sql");
 // Commands run here, so no project folder is linked or changed.
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "beast-connect-"));
-process.on("exit", () => fs.rmSync(work, { recursive: true, force: true }));
+process.on("exit", () => {
+  try {
+    fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+  } catch {
+    // Windows may still hold the folder. Nothing secret is left in it.
+  }
+});
 
 /** Every argument is a fixed word or checked below. Secrets go in through stdin or a private file, never the command line. */
 function run(command, input) {
@@ -92,10 +98,13 @@ async function main() {
     else vault.create_secret('${value}', '${name}')::text end is not null as saved;`;
   run(`supabase link --project-ref ${db.id}`);
   for (const [name, value] of [["beast_backend_url", address], ["beast_cron_secret", cron]]) {
-    fs.writeFileSync(file, upsert(name, value), { mode: 0o600 });
-    run(`supabase db query --linked -f "${file}"`);
+    try {
+      fs.writeFileSync(file, upsert(name, value), { mode: 0o600 });
+      run(`supabase db query --linked -f "${file}"`);
+    } finally {
+      fs.rmSync(file, { force: true, maxRetries: 5, retryDelay: 300 });
+    }
   }
-  fs.rmSync(file);
   run(`supabase db query --linked -f "${CRON_SQL}"`);
   step("the scheduler is running in the database");
 
