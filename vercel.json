@@ -1,15 +1,20 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": null,
-  "installCommand": "npm ci --prefix backend --omit=dev",
-  "buildCommand": "",
-  "outputDirectory": "backend/public",
   "regions": ["fra1"],
-  "functions": {
-    "api/index.mjs": {
-      "maxDuration": 300,
-      "includeFiles": "backend/{data/models/**,src/**/*.json,node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.{mjs,wasm}}"
+  "builds": [
+    {
+      "src": "backend/api/index.js",
+      "use": "@vercel/node",
+      "config": {
+        "maxDuration": 300,
+        "includeFiles": [
+          "backend/data/models/**",
+          "backend/src/**/*.json",
+          "backend/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs",
+          "backend/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm"
+        ]
+      }
     }
-  },
-  "rewrites": [{ "source": "/(.*)", "destination": "/api" }]
+  ],
+  "routes": [{ "src": "/(.*)", "dest": "backend/api/index.js" }]
 }

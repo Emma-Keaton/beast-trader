@@ -20,7 +20,7 @@ async function start() {
 /** Which file failed and how. Never a message, which could repeat a setting's value. */
 function place(err) {
   const file = /(?:src|api|node_modules)[\\/][^\s:)'"]+(?::\d+)?/;
-  const missing = /MODULE_NOT_FOUND/.test(err?.code) ? file.exec(err.message)?.[0] : null;
+  const missing = /MODULE_NOT_FOUND/.test(err?.code) ? (/package '([^']+)'/.exec(err.message)?.[1] ?? file.exec(err.message)?.[0]) : null;
   return { type: err?.code ?? err?.name ?? "Error", at: missing ?? file.exec(err?.stack?.split("\n").slice(1).join("\n") ?? "")?.[0] ?? null };
 }
 
