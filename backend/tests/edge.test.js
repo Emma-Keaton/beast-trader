@@ -21,7 +21,9 @@ import {
   shouldPropose,
   PROPOSAL_STATUS,
 } from "../src/services/assisted.js";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { BM25Index, tokenise, bestExcerpt, searchDocs, contextForAsset, reloadIndex } from "../src/ml/retrieval.js";
 
 /* ── fixtures ─────────────────────────────────────────────────────────────── */
@@ -1065,17 +1067,19 @@ test("a short history is refused rather than reported as a finding", async () =>
   assert.match(r.why, /aligned bars/);
 });
 
-test("alignment discards bars a pair does not share", async () => {
-  // Concatenating pairs listed on different days would compare one coin's Friday
-  // against another's Monday and call the difference volatility.
+test("alignment gives one usable price per moment, in time order", async () => {
   const { alignSeries } = await import("../src/ml/venue.js");
-  const root = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
-  const { series } = alignSeries(`${root}data/history/intraday`);
-  assert.ok(series.length > 0);
-  // Prices from a single alignment window, not a concatenation of disjoint ones.
-  const sorted = [...series].sort((a, b) => a - b);
-  // The alignment must yield usable numbers: a timestamp that matched no bar
-  // would surface as NaN here rather than as a silent hole in the series.
-  assert.ok(series.every((v) => Number.isFinite(v)));
-  assert.ok(sorted.length === series.length);
+  // Its own files, so the result never depends on what this computer collected.
+  const dir = mkdtempSync(path.join(tmpdir(), "beast-align-"));
+  try {
+    const save = (name, bars) => writeFileSync(path.join(dir, name), JSON.stringify({ bars }));
+    save("A.json", [{ t: 30, c: 3 }, { t: 10, c: 1 }, { t: 20, c: 2 }]);
+    save("B.json", [{ t: 20, c: 99 }, { t: 40, c: 4 }, { t: 50, c: 0 }, { t: null, c: 5 }, { t: 60, c: "x" }]);
+    writeFileSync(path.join(dir, "broken.json"), "{");
+    const { series, pairs } = alignSeries(dir);
+    assert.deepEqual(series, [1, 2, 3, 4]);
+    assert.equal(pairs, 2, "an unreadable file is not counted");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
