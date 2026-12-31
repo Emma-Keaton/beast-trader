@@ -11,7 +11,7 @@ import { setKillSwitch } from "../src/services/safety.js";
 import { detectSpike, dexSpike, parsePrints, parseStableTransfers, parseTrendingPools } from "../src/services/marketflow.js";
 import { runJob, JOBS } from "../src/services/jobs.js";
 import { handleUpdate } from "../src/services/telegram.js";
-import { encryptSecret, findRows, insertRow, putSettings } from "../src/store.js";
+import { activeDevices, encryptSecret, findRows, getSettings, insertRow, putSettings } from "../src/store.js";
 
 config.cronSecret = "cron-secret-for-tests";
 config.telegram.botToken = "123:test";
@@ -131,6 +131,11 @@ test("nobody can claim a Telegram identity by naming it", async () => {
     assert.equal((await call("/api/settings", { headers: { Authorization: `Bearer ${issueToken(id())}` } })).status, 401);
     const r = await call("/api/auth/telegram", { method: "POST", body: { initData: initData({ id: 42 }) } });
     assert.equal(r.status, 200);
+    // Opening the app without /start still registers them, and a second sign-in keeps what they saved.
+    assert.ok((await activeDevices()).includes("tg:42"));
+    await putSettings("tg:42", { max_order_usd: 33 });
+    await call("/api/auth/telegram", { method: "POST", body: { initData: initData({ id: 42 }) } });
+    assert.equal((await getSettings("tg:42")).max_order_usd, 33);
     assert.equal((await call("/api/settings", { headers: { Authorization: `Bearer ${(await r.json()).token}` } })).status, 200);
   } finally {
     config.production = false;

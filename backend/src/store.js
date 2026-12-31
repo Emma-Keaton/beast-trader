@@ -455,6 +455,9 @@ export async function activeDevices() {
   return [...new Set(lists.flat())];
 }
 
+/** Register someone. The jobs only trade for, and write to, people with a settings row. */
+export const ensureUser = (deviceId) => insertNew("device_settings", [{ device_id: deviceId, settings: {} }], ["device_id"]);
+
 const PROGRESS = { welcome: "welcomed_at", tour: "toured_at", setup: "setup_hidden_at" };
 
 /** Which introductions this user has finished. Kept outside `settings`, so saving one never overwrites the other. */
@@ -468,7 +471,7 @@ export async function setProgress(deviceId, patch) {
   const cols = {};
   for (const [k, col] of Object.entries(PROGRESS)) if (typeof patch?.[k] === "boolean") cols[col] = patch[k] ? new Date().toISOString() : null;
   if (Object.keys(cols).length) {
-    await insertNew("device_settings", [{ device_id: deviceId, settings: {} }], ["device_id"]);
+    await ensureUser(deviceId);
     await updateWhere("device_settings", { device_id: deviceId }, cols);
   }
   return getProgress(deviceId);

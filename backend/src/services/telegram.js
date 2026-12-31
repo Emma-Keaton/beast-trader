@@ -3,7 +3,7 @@ import { config } from "../config.js";
 import { telegramIdentity } from "../auth.js";
 import { callTelegram, esc, openApp, sendMessage } from "../core/telegramApi.js";
 import { signedUsd } from "./tradealerts.js";
-import { deleteRow, editSettings, everyRow, findRows, getSettings, insertNew, putSettings, updateWhere } from "../store.js";
+import { deleteRow, editSettings, ensureUser, everyRow, findRows, getSettings, insertNew, updateWhere } from "../store.js";
 import { recentMovements } from "./marketflow.js";
 import { chainMovers } from "./data.js";
 import { marketSnapshot } from "./snapshot.js";
@@ -157,9 +157,8 @@ const ALERTS = { signals: "notify_signals", trades: "notify_trades", whales: "no
 
 const COMMANDS = {
   async start({ deviceId, userId }) {
-    // Alerts go to people with a settings row, so the first /start creates one.
     const settings = await getSettings(deviceId);
-    if (!settings) await putSettings(deviceId, {});
+    if (!settings) await ensureUser(deviceId);
     if (isAdmin(deviceId)) await showAdminCommands(userId);
     return { text: `<b>Welcome to Beast Trader</b>\nYou are signed in, using ${settings?.trading_mode === "live" ? "real" : "practice"} money. Tap the button to open the app.\n\n/help shows what you can do in this chat.`, ...openApp() };
   },

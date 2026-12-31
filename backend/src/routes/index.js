@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { TELEGRAM_ONLY, isDeviceId, issueToken, telegramIdentity, verifyInitData } from "../auth.js";
 import { config, productionProblems, usingSupabase } from "../config.js";
-import { deleteRow, editSettings, encryptSecret, findRows, getProgress, getSettings, insertRow, listCollection, setProgress, updateWhere, verifySupabase } from "../store.js";
+import { deleteRow, editSettings, encryptSecret, ensureUser, findRows, getProgress, getSettings, insertRow, listCollection, setProgress, updateWhere, verifySupabase } from "../store.js";
 import { setTradingMode } from "../services/gate.js";
 import { SUPPORTED_EXCHANGES, verifyConnection } from "../services/exchange.js";
 import { isAdmin } from "../services/access.js";
@@ -138,11 +138,14 @@ publicRouter.post("/auth/session", (req, res) => {
 });
 
 /** Exchange Telegram's signed Mini App launch data for a session. */
-publicRouter.post("/auth/telegram", (req, res) => {
+publicRouter.post("/auth/telegram", ah(async (req, res) => {
   const user = verifyInitData(req.body?.initData);
   if (!user) return res.status(401).json({ error: "Telegram sign-in could not be verified" });
-  res.json({ token: issueToken(telegramIdentity(user.id)), expiresInDays: config.jwtTtlDays });
-});
+  const id = telegramIdentity(user.id);
+  // The app also opens from the menu button or a link, which sends no /start. A failed save must not lock them out.
+  await ensureUser(id).catch((err) => console.error("[auth] user not registered:", err.message));
+  res.json({ token: issueToken(id), expiresInDays: config.jwtTtlDays });
+}));
 
 /**
  * Wrap a market-data handler so an upstream failure answers a readable message.
