@@ -1,9 +1,10 @@
 import { Router } from "express";
 import { TELEGRAM_ONLY, isDeviceId, issueToken, telegramIdentity, verifyInitData } from "../auth.js";
 import { config, productionProblems, usingSupabase } from "../config.js";
-import { deleteRow, editSettings, encryptSecret, findRows, getProgress, getSettings, insertRow, listCollection, setProgress, updateRow, updateWhere, verifySupabase } from "../store.js";
+import { deleteRow, editSettings, encryptSecret, findRows, getProgress, getSettings, insertRow, listCollection, setProgress, updateWhere, verifySupabase } from "../store.js";
 import { setTradingMode } from "../services/gate.js";
-import { SUPPORTED_EXCHANGES } from "../services/exchange.js";
+import { SUPPORTED_EXCHANGES, verifyConnection } from "../services/exchange.js";
+import { isAdmin } from "../services/access.js";
 import { PROPOSAL_STATUS, confirmProposal, isLive } from "../services/assisted.js";
 import { applyRiskProfile, describeProfile, riskProfile } from "../ml/riskprofile.js";
 import { capabilities, describeCapabilities, TRADING_MODES, AUTHORITIES } from "../services/capabilities.js";
@@ -37,7 +38,7 @@ import { board, loadBoard } from "../ml/scoreboard.js";
 import { runAutoExecutor, status as autoexecStatus, readiness as liveReadinessFor } from "../services/autoexec.js";
 import { improvementReport, learningProgress } from "../services/improve.js";
 import { rateLimit } from "../core/ratelimit.js";
-import { priceNow, report as labReport } from "../services/lab.js";
+import { priceNow, report as labReport, strategiesOffForAll } from "../services/lab.js";
 import { closeOnExchange, heldOnExchange } from "../services/exchangePositions.js";
 import { closePosition } from "../services/onchain/trade.js";
 import { syncSafety } from "../services/safety.js";
@@ -185,7 +186,7 @@ publicRouter.get("/markets/performers", market(async (req, res) => {
 }));
 
 publicRouter.get("/markets/search", market(async (req, res) => {
-  const q = String(req.query.q ?? "").trim();
+  const q = String(req.query.q ?? "").trim().slice(0, 100);
   if (!q) return res.json([]);
   const listed = await searchListed(q).catch(() => []);
   const onchain = await searchTokens(q);
@@ -252,6 +253,18 @@ publicRouter.get("/fx/convert", ah(async (req, res) => {
 }));
 
 
+/** A coin somebody typed or tapped. Anything else is refused before it reaches a price source or the database. */
+function coinProblem(body) {
+  const { symbol, ...rest } = body ?? {};
+  if (typeof symbol !== "string" || !symbol.trim() || symbol.length > 30) return "symbol required";
+  for (const k of ["name", "token_id", "chain", "source", "address", "pair_address", "dex"]) {
+    if (rest[k] !== undefined && rest[k] !== null && (typeof rest[k] !== "string" || rest[k].length > 200)) return `${k} is not valid`;
+  }
+  return null;
+}
+const perUser = (max) => rateLimit({ max, key: (req) => req.deviceId });
+const MAX_FOLLOWED = 100;
+
 /** Device-scoped router (mounted behind requireDevice). */
 export const deviceRouter = Router();
 
@@ -260,10 +273,11 @@ deviceRouter.get("/watchlist", ah(async (req, res) => {
   res.json(await listCollection("watchlist", req.deviceId, "created_at.asc"));
 }));
 
-deviceRouter.post("/watchlist", ah(async (req, res) => {
+deviceRouter.post("/watchlist", perUser(60), ah(async (req, res) => {
   const { symbol, name, token_id, chain, source, address, pair_address, dex, trade } = req.body || {};
   if (trade !== undefined && typeof trade !== "boolean") return res.status(400).json({ error: "trade must be true or false" });
-  if (!symbol) return res.status(400).json({ error: "symbol required" });
+  const wrong = coinProblem(req.body);
+  if (wrong) return res.status(400).json({ error: wrong });
   // The same ticker can exist on several chains, so identity is chain + symbol
   // rather than symbol alone.
   const sym = String(symbol).toUpperCase();
@@ -284,6 +298,7 @@ deviceRouter.post("/watchlist", ah(async (req, res) => {
   if (known) {
     return res.status(409).json({ error: "That coin is already in your list." });
   }
+  if (existing.length >= MAX_FOLLOWED) return res.status(400).json({ error: `You can follow up to ${MAX_FOLLOWED} coins. Remove one first.` });
   const row = await insertRow("watchlist", {
     device_id: req.deviceId,
     symbol: sym,
@@ -324,9 +339,10 @@ deviceRouter.post("/watchlist/refresh", ah(async (req, res) => {
 }));
 
 // research + signals
-deviceRouter.post("/research", ah(async (req, res) => {
+deviceRouter.post("/research", perUser(20), ah(async (req, res) => {
   const { symbol, chain, address, name } = req.body || {};
-  if (!symbol) return res.status(400).json({ error: "symbol required" });
+  const wrong = coinProblem(req.body);
+  if (wrong) return res.status(400).json({ error: wrong });
   // Same snapshot path the poller uses, so a tip asked for on demand is
   // identical to the one that arrives automatically 30 seconds later.
   const snapshot = await marketSnapshot({ symbol, chain, address, name });
@@ -340,9 +356,8 @@ deviceRouter.post("/research", ah(async (req, res) => {
 }));
 
 deviceRouter.get("/signals", ah(async (req, res) => {
-  const logs = await listCollection("research_logs", req.deviceId, "created_at.desc");
   // Executor decisions share this table; only opinions about coins belong here.
-  res.json(logs.filter((l) => l.data_json?.prediction).slice(0, 60));
+  res.json(await findRows("research_logs", { device_id: req.deviceId }, { limit: 200, range: [["data_json->prediction", "not.is", null]] }));
 }));
 
 // The live paper-trading record for this device — how the AI's calls have
@@ -421,9 +436,9 @@ deviceRouter.post("/autoexec/run", rateLimit({ max: 5, key: (req) => req.deviceI
 
 /** The strategies, their records, and this user's own practice results. */
 deviceRouter.get("/strategies", ah(async (req, res) => {
-  const [lab, practice, settings] = await Promise.all([labReport(), practiceRecord(req.deviceId), getSettings(req.deviceId)]);
+  const [lab, practice, settings, paused] = await Promise.all([labReport(), practiceRecord(req.deviceId), getSettings(req.deviceId), strategiesOffForAll()]);
   const off = Array.isArray(settings?.strategies_off) ? settings.strategies_off : [];
-  res.json({ ...lab, strategies: lab.strategies.map((s) => ({ ...s, on: !off.includes(s.id) })), practice, autopilot: settings?.autopilot !== false, only_my_coins: settings?.only_my_coins === true });
+  res.json({ ...lab, strategies: lab.strategies.map((s) => ({ ...s, on: !off.includes(s.id), paused: paused.includes(s.id) })), practice, autopilot: settings?.autopilot !== false, only_my_coins: settings?.only_my_coins === true });
 }));
 
 /** Turn one strategy on or off for this user. */
@@ -454,7 +469,12 @@ deviceRouter.get("/live/readiness", ah(async (req, res) => {
 
 // trades (paper by default)
 deviceRouter.get("/trades", ah(async (req, res) => {
-  res.json(await listCollection("orders", req.deviceId, "created_at.desc"));
+  const [recent, ...open] = await Promise.all([
+    listCollection("orders", req.deviceId, "created_at.desc"),
+    // One answer holds the newest 1000. An older trade that is still open must be there too.
+    ...["filled_paper", "filled_live", "submitted_live", "closing"].map((status) => findRows("orders", { device_id: req.deviceId, status }, { limit: 500 })),
+  ]);
+  res.json([...new Map([...recent, ...open.flat()].map((o) => [o.id, o])).values()]);
 }));
 
 /** End one open trade now, practice or real, at the user's request. */
@@ -466,7 +486,7 @@ deviceRouter.post("/trades/:id/close", rateLimit({ max: 10, key: (req) => req.de
   if (o.mode === "live") {
     if (!liveTradingEnabled()) return res.status(409).json({ error: "Live trading is switched off on the server. You can still sell on the exchange or move your coins out." });
     const safety = await syncSafety();
-    if (!safety.ok || safety.halted) return res.status(409).json({ error: "Trading is paused for everyone right now. You can still sell on the exchange or move your coins out." });
+    if (!safety.ok || safety.exitsHalted) return res.status(409).json({ error: "Trading is paused for everyone right now. You can still sell on the exchange or move your coins out." });
     if (o.venue === "dex") {
       const done = await closePosition(o, "you chose to sell");
       return done ? res.json(done) : closed();
@@ -482,9 +502,12 @@ deviceRouter.post("/trades/:id/close", rateLimit({ max: 10, key: (req) => req.de
   res.json((await findRows("orders", { id: o.id }, { limit: 1 }))[0]);
 }));
 
-deviceRouter.post("/trades/execute", ah(async (req, res) => {
+deviceRouter.post("/trades/execute", perUser(10), ah(async (req, res) => {
   const { symbol, signal, chain, address } = req.body || {};
-  if (!symbol || !signal) return res.status(400).json({ error: "symbol and signal required" });
+  const wrong = coinProblem(req.body);
+  if (wrong) return res.status(400).json({ error: wrong });
+  // Checked exactly: anything that was not LONG used to be treated as a sale.
+  if (signal !== "LONG" && signal !== "SHORT") return res.status(400).json({ error: "signal must be LONG or SHORT" });
   const snapshot = await marketSnapshot({ symbol, chain, address: typeof address === "string" && address ? address : undefined });
   if (!snapshot?.price_usd) return res.status(404).json({ error: "We couldn't find that coin's price." });
   const settings = (await getSettings(req.deviceId)) || {};
@@ -499,7 +522,7 @@ deviceRouter.post("/trades/execute", ah(async (req, res) => {
       model: "placed-by-you",
       basis: "manual",
     },
-    settings,
+    { ...settings, trading_mode: settings.trading_mode === "live" ? "live" : "paper" },
   );
   if (!plan) return res.status(400).json({ error: "There's nothing to trade right now." });
   const order = await executeOrder(req.deviceId, plan, { confirmedByUser: true });
@@ -590,6 +613,14 @@ deviceRouter.put("/settings", ah(async (req, res) => {
   res.json(maskSettings(saved));
 }));
 
+/** Does the exchange accept the saved key, and could it move money out? */
+deviceRouter.post("/exchanges/:id/check", perUser(6), ah(async (req, res) => {
+  const { id } = req.params;
+  if (!SUPPORTED_EXCHANGES.some((e) => e.id === id)) return res.status(404).json({ error: "that exchange is not supported" });
+  const { ok, reason = null, can_withdraw = null } = await verifyConnection(req.deviceId, id);
+  res.json({ ok, reason, can_withdraw });
+}));
+
 /** Forget an exchange's keys. Coins bought there stay on the exchange, but the app can no longer sell them. */
 deviceRouter.delete("/exchanges/:id", ah(async (req, res) => {
   const held = (await heldOnExchange(req.deviceId)).filter((o) => o.exchange_id === req.params.id);
@@ -634,6 +665,7 @@ deviceRouter.get("/capabilities", ah(async (req, res) => {
   res.json({
     ...caps,
     description: describeCapabilities(caps),
+    admin: isAdmin(req.deviceId),
     options: { trading_modes: TRADING_MODES, authorities: AUTHORITIES },
   });
 }));
@@ -662,11 +694,9 @@ publicRouter.get("/exchanges", (_req, res) => {
  * that makes assisted mode unsafe.
  */
 deviceRouter.get("/proposals", ah(async (req, res) => {
-  const all = await listCollection("proposals", req.deviceId);
-  const includeAll = req.query.all === "true";
-  const rows = all
-    .filter((p) => (includeAll ? true : p.status === PROPOSAL_STATUS.PENDING && Date.parse(p.expires_at) > Date.now()))
-    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  const all = req.query.all === "true";
+  const rows = (await findRows("proposals", { device_id: req.deviceId, ...(all ? {} : { status: PROPOSAL_STATUS.PENDING }) }, { limit: 200 }))
+    .filter((p) => all || isLive(p));
   res.json({ proposals: rows, mode: describeCapabilities(capabilities((await getSettings(req.deviceId)) ?? {})) });
 }));
 
@@ -678,16 +708,13 @@ deviceRouter.get("/proposals", ah(async (req, res) => {
  * is only available if the decline is stored.
  */
 deviceRouter.post("/proposals/:id/decline", ah(async (req, res) => {
-  const rows = await listCollection("proposals", req.deviceId);
-  const proposal = rows.find((p) => p.id === req.params.id);
+  const mine = { id: req.params.id, device_id: req.deviceId };
+  // Only a waiting trade can be declined, so this can never overwrite one that was just confirmed.
+  const [done] = await updateWhere("proposals", { ...mine, status: PROPOSAL_STATUS.PENDING }, { status: PROPOSAL_STATUS.DECLINED, decided_at: new Date().toISOString(), note: "declined by user" });
+  if (done) return res.json({ ok: true });
+  const [proposal] = await findRows("proposals", mine, { limit: 1 });
   if (!proposal) return res.status(404).json({ error: "no such proposal" });
-  if (!isLive(proposal)) return res.status(409).json({ error: "already decided or expired", status: proposal.status });
-  await updateRow("proposals", proposal.id, {
-    status: PROPOSAL_STATUS.DECLINED,
-    decided_at: new Date().toISOString(),
-    note: "declined by user",
-  });
-  res.json({ ok: true });
+  res.status(409).json({ error: "This trade was already decided.", status: proposal.status });
 }));
 
 /** Place exactly the trade that was proposed, after a fresh price check. */

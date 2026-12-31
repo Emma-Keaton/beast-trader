@@ -7,7 +7,8 @@
  *
  * Only sources that can be read for free are offered.
  */
-import { findRows, updateRow } from "../../store.js";
+import { everyRow, updateRow } from "../../store.js";
+import { blockedUsers } from "../access.js";
 import { ingest } from "./pipeline.js";
 
 const ENT = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
@@ -66,7 +67,8 @@ export async function fetchPosts(ref) {
  * however many users follow it.
  */
 export async function pollSources({ fetchFn = fetchPosts, onResult = async () => {}, maxAgeMs = 60 * 60_000 } = {}) {
-  const rows = await findRows("signal_sources", { is_active: true, source_type: "channel" }, { limit: 1000 });
+  const blocked = await blockedUsers();
+  const rows = (await everyRow("signal_sources", { is_active: true, source_type: "channel" })).filter((s) => !blocked[s.device_id]);
   const groups = Map.groupBy(rows, (s) => s.source_ref);
   const out = { sources: groups.size, posts: 0, signals: 0, failed: 0 };
 

@@ -45,7 +45,10 @@ export default function Exchanges() {
       setS(await api.saveSettings({ exchanges: { [v.id]: { apiKey: keys.apiKey.trim(), apiSecret: keys.apiSecret.trim(), ...(keys.passphrase ? { passphrase: keys.passphrase } : {}) } } }));
       setKeys(EMPTY);
       setOpen("");
-      toast("success", `${v.label} saved`);
+      const c = await api.checkExchange(v.id);
+      if (!c.ok) toast("error", `Saved, but ${v.label} did not accept this key. Check it and try again.`);
+      else if (c.can_withdraw) toast("error", `${v.label} is connected, but this key can also withdraw your money. Make a new key with withdrawals switched off.`);
+      else toast("success", `${v.label} is connected and accepts the key`);
     });
   };
 

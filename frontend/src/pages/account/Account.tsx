@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Bell, ChevronRight, CircleHelp, KeyRound, ShieldCheck, Wallet, type LucideIcon } from "lucide-react";
+import { Bell, ChevronRight, CircleHelp, Gauge, KeyRound, ShieldCheck, Wallet, type LucideIcon } from "lucide-react";
 import { api } from "../../lib/api";
 import { useAppState } from "../../lib/state";
 import { PageHead } from "../../components/Section";
@@ -21,7 +21,7 @@ function Row({ to, icon: Icon, title, hint }: { to: string; icon: LucideIcon; ti
 }
 
 export default function Account() {
-  const { mode, authority, wallet } = useAppState();
+  const { mode, authority, wallet, admin } = useAppState();
   const [exchanges, setExchanges] = useState<string[] | null>(null);
   useEffect(() => {
     Promise.all([api.settings(), api.exchanges()])
@@ -48,6 +48,12 @@ export default function Account() {
           <Row to="/account/help" icon={CircleHelp} title="Help and tour" hint="Every feature explained in plain words" />
         </Card>
       </section>
+      {admin && (
+        <section>
+          <h2 className="mb-2 font-display text-lg font-bold">Running the app</h2>
+          <Card className="overflow-hidden"><Row to="/admin" icon={Gauge} title="Admin" hint="Stop or resume trading, jobs, users and activity" /></Card>
+        </section>
+      )}
     </div>
   );
 }

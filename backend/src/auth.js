@@ -72,7 +72,9 @@ export function requireDevice(req, res, next) {
   const auth = req.header("Authorization");
   if (auth?.startsWith("Bearer ")) {
     try {
-      req.deviceId = verifyToken(auth.slice(7)).sub;
+      const session = verifyToken(auth.slice(7));
+      req.deviceId = session.sub;
+      req.signedInAt = session.iat;
     } catch {
       return res.status(401).json({ error: "invalid token" });
     }

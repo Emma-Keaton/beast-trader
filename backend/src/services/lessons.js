@@ -7,18 +7,9 @@
  * Copies of a strategy's purchase are left out, because the strategy already
  * learned from the original and a thousand copies are still one decision.
  */
-import { findRows } from "../store.js";
+import { everyRow as every, findRows } from "../store.js";
 import { BAR_MS } from "../ml/lab/strategies.js";
 import { prefsOf } from "./signals/pipeline.js";
-
-async function every(table, where, opts = {}, max = 50_000) {
-  const out = [];
-  for (;;) {
-    const page = await findRows(table, where, { order: "created_at.asc,id.asc", ...opts, limit: 1000, offset: out.length });
-    out.push(...page);
-    if (page.length < 1000 || out.length >= max) return out;
-  }
-}
 
 async function optedOut() {
   return new Set((await every("device_settings", {}, { order: "device_id.asc" })).filter((r) => prefsOf(r.settings).share_results === false).map((r) => r.device_id));

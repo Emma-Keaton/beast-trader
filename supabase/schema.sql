@@ -617,3 +617,18 @@ alter table watchlist drop constraint if exists watchlist_device_id_symbol_key;
 alter table watchlist drop constraint if exists watchlist_chat_id_symbol_key;
 create unique index if not exists watchlist_device_symbol_chain
   on watchlist (device_id, symbol, coalesce(chain, ''));
+
+-- ── What the admin did, and when ────────────────────────────────────────────
+create table if not exists admin_log (
+  id         uuid primary key default gen_random_uuid(),
+  admin      text not null,
+  action     text not null,
+  target     text,
+  detail     jsonb,
+  created_at timestamptz not null default now()
+);
+create index if not exists admin_log_created on admin_log (created_at desc);
+alter table admin_log enable row level security;
+
+-- The admin area lists trades across all users, newest first.
+create index if not exists orders_created_idx on orders (created_at desc);

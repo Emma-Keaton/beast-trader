@@ -3,19 +3,19 @@ import { config } from "../config.js";
 import { telegramIdentity } from "../auth.js";
 import { callTelegram, esc, openApp, sendMessage } from "../core/telegramApi.js";
 import { signedUsd } from "./tradealerts.js";
-import { deleteRow, editSettings, findRows, getSettings, insertNew, putSettings, updateWhere } from "../store.js";
+import { deleteRow, editSettings, everyRow, findRows, getSettings, insertNew, putSettings, updateWhere } from "../store.js";
 import { recentMovements } from "./marketflow.js";
 import { chainMovers } from "./data.js";
 import { marketSnapshot } from "./snapshot.js";
 import { research } from "./research.js";
 import { setTradingMode } from "./gate.js";
 import { setKillSwitch, syncSafety } from "./safety.js";
+import { BLOCKED, isAdmin, isBlocked, record } from "./access.js";
 import { executeSignal, ingest, prefsOf, savePrefs } from "./signals/pipeline.js";
 import { resolveSource } from "./signals/sources.js";
 
 const usd = (n) => `$${Number(n ?? 0).toLocaleString("en-US", { maximumFractionDigits: Number(n) < 1 ? 6 : 2 })}`;
 const compact = (n) => `$${Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(n)}`;
-const isAdmin = (id) => config.telegram.adminIds.includes(String(id));
 
 /** Describe an interpreted signal, with a button when there is something to decide. */
 export function signalMessage({ signal, order, reason }) {
@@ -107,15 +107,7 @@ export async function dailySummary(deviceId) {
   return lines.length ? `📊 <b>Your last 24 hours</b>\n${lines.join("\n")}` : null;
 }
 
-/** Every user's settings, read in pages: one answer holds at most 1000 rows. */
-async function everyone() {
-  const all = [];
-  for (let offset = 0; ; offset += 1000) {
-    const page = await findRows("device_settings", {}, { order: "device_id.asc", limit: 1000, offset });
-    all.push(...page);
-    if (page.length < 1000) return all;
-  }
-}
+const everyone = () => everyRow("device_settings", {}, { order: "device_id.asc" });
 
 /** Send the summary to everyone who wants it and had activity. */
 export async function sendDailySummaries() {
@@ -184,8 +176,8 @@ Never send a key, password or recovery phrase in this chat. We will never ask fo
   },
 
   async admin(ctx) {
-    if (!isAdmin(ctx.userId)) return "Only an admin can do that.";
-    return `${await COMMANDS.status(ctx)}\n\n/kill on halts trading for everyone. /kill off resumes it.`;
+    if (!isAdmin(ctx.deviceId)) return "Only an admin can do that.";
+    return { text: `${await COMMANDS.status(ctx)}\n\n/kill on stops new trades for everyone. Stop losses keep working.\n/kill all also stops selling.\n/kill off resumes trading.`, ...openApp("Open the admin page", "/admin") };
   },
 
   async analyze({ arg, deviceId }) {
@@ -247,7 +239,8 @@ Never send a key, password or recovery phrase in this chat. We will never ask fo
     const want = arg.toLowerCase();
     if (want === "paper" || want === "practice") {
       await editSettings(deviceId, (s) => ({ ...s, trading_mode: "paper" }));
-      return "Practice mode is on. No real orders will be sent.";
+      const held = (await findRows("orders", { device_id: deviceId, status: "filled_live" }, { limit: 100 })).length;
+      return `Practice mode is on. No real orders will be sent.${held ? `\n\n⚠️ You still hold ${held === 1 ? "1 real trade" : `${held} real trades`}. I stop watching them until you go back to live, stop losses included. Sell them first if you want to be out.` : ""}`;
     }
     if (want.startsWith("live")) {
       // Real money needs the same explicit second step here as in the web app.
@@ -266,13 +259,17 @@ Never send a key, password or recovery phrase in this chat. We will never ask fo
     return `Trading: ${safety.halted ? `⛔ halted (${esc(safety.reason)})` : "✅ allowed"}\nMode: ${settings?.trading_mode === "live" ? "LIVE" : "practice"}\nAutomatic: ${p.auto_trade ? "on" : "off"} (min ${Math.round(p.min_confidence * 100)}%, max ${usd(p.max_position_usd)})`;
   },
 
-  async kill({ arg, userId }) {
-    if (!isAdmin(userId)) return "Only an admin can do that.";
-    if (!/^(on|off)$/i.test(arg)) return "Usage: /kill on (halt all trading) or /kill off (resume)";
-    const halt = /on/i.test(arg);
-    await setKillSwitch(halt, `tg:${userId}`);
-    return halt ? "⛔ All trading is halted for everyone." : "✅ Trading has resumed.";
+  async kill({ arg, deviceId }) {
+    if (!isAdmin(deviceId)) return "Only an admin can do that.";
+    const what = arg.toLowerCase();
+    if (!["on", "all", "off"].includes(what)) return "Usage: /kill on (no new trades), /kill all (no selling either) or /kill off (resume)";
+    await setKillSwitch(what !== "off", deviceId, "", { exits: what === "all" });
+    await record(deviceId, `safety:${{ on: "stop", all: "stop_all", off: "resume" }[what]}`, null, { from: "bot" });
+    return { on: "⛔ New trades are halted for everyone. Stop losses and targets still work.", all: "⛔ All trading is halted for everyone, selling included.", off: "✅ Trading has resumed." }[what];
   },
+
+  /** Telegram ids are not secret, but people have no easy way to see their own. */
+  id: async ({ userId }) => `Your Telegram id is <code>${userId}</code>`,
 };
 
 export const BOT_COMMANDS = [
@@ -301,6 +298,7 @@ export async function handleUpdate(update) {
     const [, action, id] = /^([xi]):([0-9a-f-]{36})$/.exec(cb.data ?? "") ?? [];
     const deviceId = telegramIdentity(cb.from.id);
     callTelegram("answerCallbackQuery", { callback_query_id: cb.id }).catch(() => {});
+    if (await isBlocked(deviceId)) return reply(cb.from.id, BLOCKED);
     if (!action) return null;
     if (action === "i") {
       const [hit] = await updateWhere("ai_signals", { id, device_id: deviceId, status: "new" }, { status: "ignored", status_reason: "ignored by you" });
@@ -319,6 +317,7 @@ export async function handleUpdate(update) {
   if (msg.chat.type !== "private") return fanOut("group", [String(msg.chat.id)], msg);
 
   const deviceId = telegramIdentity(msg.from.id);
+  if (await isBlocked(deviceId)) return reply(msg.chat.id, BLOCKED);
   const cmd = /^\/([a-z]+)(?:@\w+)?(?:\s+([\s\S]*))?$/i.exec(text);
   if (cmd) {
     const run = Object.hasOwn(COMMANDS, cmd[1].toLowerCase()) ? COMMANDS[cmd[1].toLowerCase()] : null;
@@ -337,7 +336,9 @@ export async function handleUpdate(update) {
 async function fanOut(type, refs, msg) {
   const text = msg.text ?? msg.caption;
   if (!text) return null;
-  const subs = (await Promise.all(refs.filter(Boolean).map((source_ref) => findRows("signal_sources", { source_type: type, source_ref, is_active: true }, { limit: 500 })))).flat();
+  const found = (await Promise.all(refs.filter(Boolean).map((source_ref) => everyRow("signal_sources", { source_type: type, source_ref, is_active: true })))).flat();
+  const blocked = await Promise.all(found.map((s) => isBlocked(s.device_id)));
+  const subs = found.filter((_, i) => !blocked[i]);
   const username = msg.chat.username?.toLowerCase();
   // Same key the poller uses, so a post seen both ways counts once.
   const dedupeKey = type === "channel" && username ? `channel:${msg.chat.username}/${msg.message_id}` : `${type}:${msg.chat.id}/${msg.message_id}`;

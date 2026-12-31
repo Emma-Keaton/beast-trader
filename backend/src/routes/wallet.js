@@ -80,7 +80,7 @@ walletRouter.put("/wallet/limit", ah(async (req, res) => {
 walletRouter.post("/wallet/positions/:id/sell", perUser(6), ah(async (req, res) => {
   if (!liveTradingEnabled()) return res.status(409).json({ error: "Live trading is switched off on the server. You can still move your coins out from this page." });
   const safety = await syncSafety();
-  if (!safety.ok || safety.halted) return res.status(409).json({ error: "Trading is paused for everyone right now. You can still move your coins out from this page." });
+  if (!safety.ok || safety.exitsHalted) return res.status(409).json({ error: "Trading is paused for everyone right now. You can still move your coins out from this page." });
   const [order] = await findRows("orders", { id: req.params.id, device_id: req.deviceId, mode: "live", venue: "dex" }, { limit: 1 });
   if (!order) return res.status(404).json({ error: "That position was not found." });
   const done = await closePosition(order, "you chose to sell");

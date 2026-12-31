@@ -7,7 +7,7 @@ import { capabilities } from "./capabilities.js";
 import { chainBreaker } from "../ml/chains.js";
 import { executeOnchain } from "./onchain/trade.js";
 import { resolveHorizonMs } from "../ml/paper.js";
-import { findRows, getSettings, insertRow, listCollection, updateRow, updateWhere } from "../store.js";
+import { everyRow, findRows, getSettings, insertRow, listCollection, updateRow, updateWhere } from "../store.js";
 
 /**
  * Deployment-level switch for real-money execution.
@@ -52,14 +52,15 @@ export const ORDER_HORIZON_MS = resolveHorizonMs("model");
  * exposure and daily-loss caps compared against zero and could never trip.
  */
 export async function liveRisk(deviceId, now = Date.now()) {
-  const orders = await findRows("orders", { device_id: deviceId, mode: "live" }, { limit: 500 });
-  const today = new Date(now).toISOString().slice(0, 10);
-  let exposureUsd = 0;
-  let pnlToday = 0;
-  for (const o of orders) {
-    if (["filled_live", "submitted_live", "submitting", "closing"].includes(o.status)) exposureUsd += Number(o.notional_usd) || 0;
-    if (o.status === "settled" && String(o.settled_at).startsWith(today)) pnlToday += Number(o.pnl_usd) || 0;
-  }
+  // Asked for by status, so a long list of refused orders can never hide an open one.
+  const of = (status, opts) => everyRow("orders", { device_id: deviceId, mode: "live", status }, opts);
+  const today = `${new Date(now).toISOString().slice(0, 10)}T00:00:00`;
+  const [open, done] = await Promise.all([
+    Promise.all(["filled_live", "submitted_live", "submitting", "closing"].map((s) => of(s))),
+    of("settled", { since: ["settled_at", today] }),
+  ]);
+  const total = (rows, field) => rows.reduce((t, o) => t + (Number(o[field]) || 0), 0);
+  const [exposureUsd, pnlToday] = [total(open.flat(), "notional_usd"), total(done, "pnl_usd")];
   return { exposureUsd, realisedLossTodayUsd: Math.min(0, pnlToday) };
 }
 

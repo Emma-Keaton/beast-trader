@@ -93,6 +93,7 @@ export default function Strategies() {
                     <Switch title={<span className="font-display text-base">{s.name}</span>} hint={s.plain} checked={s.on} disabled={busy === s.id}
                       onChange={(on) => change(s.id, () => api.setStrategy(s.id, on), (r) => ({ ...r, strategies: r.strategies.map((x) => (x.id === s.id ? { ...x, on } : x)) }))} />
                     <p className="mt-3 text-sm"><span className={cx("mr-2 inline-block rounded-full px-2.5 py-1 text-xs font-semibold", l.tone)}>{l.word}</span>{l.means}</p>
+                    {s.paused && <p className="mt-2 text-sm text-amber-700 dark:text-amber-300">Paused for everyone at the moment, so it makes no new trades for you.</p>}
                     {s.level !== "preparing" && (
                       <dl className="mt-3 space-y-1">
                         <ResultLine label="Practice, all users" r={s.practice} />

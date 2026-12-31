@@ -174,6 +174,7 @@ export async function verifyConnection(deviceId, exchangeId) {
       // balance check only needs to prove the key authenticates.
       assets: Object.keys(bal?.total ?? {}).filter((a) => Number(bal.total[a]) !== 0),
       sandbox: Boolean(ex.options?.sandbox),
+      can_withdraw: await canWithdraw(ex, exchangeId),
     };
   } catch (err) {
     // CCXT errors are the most useful diagnostic available and are safe to
@@ -385,4 +386,15 @@ export function tradingPair(raw) {
   const s = raw.trim().toUpperCase();
   if (/[/-]/.test(s) || /.(USDT|USDC|FDUSD|USD)$/.test(s)) return normaliseSymbol(s);
   return /^[A-Z0-9]{1,15}$/.test(s) && !KNOWN_QUOTES.slice(0, 7).includes(s) ? `${s}/USDT` : null;
+}
+
+/** Whether a key may move money out, where the exchange says so. Null means it does not tell us. */
+async function canWithdraw(ex, id) {
+  try {
+    if (id === "binance") return Boolean((await ex.sapiGetAccountApiRestrictions()).enableWithdrawals);
+    if (id === "okx") return String((await ex.privateGetAccountConfig()).data?.[0]?.perm ?? "").includes("withdraw");
+  } catch {
+    // Knowing is a bonus; the connection itself has already been checked.
+  }
+  return null;
 }

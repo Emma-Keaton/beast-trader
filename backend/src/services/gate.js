@@ -78,18 +78,21 @@ export async function checkPrerequisites(ctx) {
   //    The shared state is re-read first, so a halt raised on one instance stops
   //    every other. If it cannot be read, live orders are refused.
   const safety = await syncSafety();
+  // A live sale only ever closes something the app bought, so a pause on new trades lets it through.
+  const closing = intent === "live" && side === "sell";
+  const paused = closing ? safety.exitsHalted : safety.halted;
   add(
     checks,
     "kill_switch",
-    safety.ok ? !safety.halted : intent !== "live",
-    safety.halted ? safety.reason || "trading is halted" : "the kill switch is off",
+    safety.ok ? !paused : intent !== "live",
+    paused ? safety.reason || "trading is halted" : "the kill switch is off",
   );
   const breaker = ctx.breakerOverride ?? getBreaker();
   const globalBreaker = getBreaker();
   add(
     checks,
     "circuit_breaker",
-    breaker.canTrade() && globalBreaker.canTrade(),
+    closing || (breaker.canTrade() && globalBreaker.canTrade()),
     breaker.canTrade() ? (globalBreaker.canTrade() ? "trading is allowed" : globalBreaker.reason) : breaker.reason,
   );
 

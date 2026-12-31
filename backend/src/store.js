@@ -39,6 +39,7 @@ const COLS = [
   "app_state",
   "strategy_versions",
   "lab_trades",
+  "admin_log",
 ];
 
 function blank() {
@@ -223,9 +224,10 @@ export async function deleteRow(table, deviceId, matcher) {
     ]).toString();
     const res = await fetch(`${config.supabaseUrl}/rest/v1/${table}?${qs}`, {
       method: "DELETE",
-      headers: { apikey: config.supabaseKey, Authorization: `Bearer ${config.supabaseKey}` },
+      headers: sbHeaders({ Prefer: "return=representation" }),
     });
-    return res.ok;
+    if (!res.ok) throw new Error(`supabase ${table} delete: ${res.status}`);
+    return (await res.json()).length > 0;
   }
   const db = readLocal();
   const before = db[table].length;
@@ -369,12 +371,14 @@ export async function updateWhere(table, where, patch) {
   return hit;
 }
 
-const inRange = (value, op, v) => {
+const inRange = (row, col, op, v) => {
+  const value = col.split("->").reduce((o, k) => o?.[k], row);
   if (value === null || value === undefined) return false;
+  if (op === "not.is") return true; // only ever used with null, which was refused above
   return op === "gte" ? value >= v : value <= v;
 };
 
-/** Rows matching every filter, newest first. `range` holds `[column, "gte" | "lte", value]`. */
+/** Rows matching every filter, newest first. `range` holds `[column, "gte" | "lte" | "not.is", value]`. */
 export async function findRows(table, where = {}, { order = "created_at.desc", limit = 100, offset = 0, since = null, range = [] } = {}) {
   if (usingSupabase) {
     const qs = new URLSearchParams([
@@ -392,9 +396,19 @@ export async function findRows(table, where = {}, { order = "created_at.desc", l
   const [col, dir] = order.split(",")[0].split(".");
   const sign = dir === "asc" ? 1 : -1;
   return (readLocal()[table] ?? [])
-    .filter((r) => matcherMatches(r, where) && (!since || String(r[since[0]] ?? "") >= since[1]) && range.every(([col, op, v]) => inRange(r[col], op, v)))
+    .filter((r) => matcherMatches(r, where) && (!since || String(r[since[0]] ?? "") >= since[1]) && range.every(([col, op, v]) => inRange(r, col, op, v)))
     .sort((a, b) => String(a[col] ?? "").localeCompare(String(b[col] ?? "")) * sign)
     .slice(offset, offset + limit);
+}
+
+/** Every matching row, oldest first. One answer holds at most 1000, so work that must not miss any uses this. */
+export async function everyRow(table, where = {}, { max = 50_000, ...opts } = {}) {
+  const out = [];
+  for (;;) {
+    const page = await findRows(table, where, { order: "created_at.asc,id.asc", ...opts, limit: 1000, offset: out.length });
+    out.push(...page);
+    if (page.length < 1000 || out.length >= max) return out;
+  }
 }
 
 /** Small durable key/value state: the kill switch, breakers, job leases. */

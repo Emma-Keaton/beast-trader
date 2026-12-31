@@ -8,7 +8,7 @@
 import { TtlCache } from "../core/cache.js";
 import { getJSON } from "../core/http.js";
 import { profileFor, CHAIN_PROFILES } from "../ml/chains.js";
-import { findRows } from "../store.js";
+import { everyRow, findRows } from "../store.js";
 import { UNIVERSE, listedCoins } from "./bars.js";
 import { cleanName } from "./clean.js";
 import { allMovers, pairByAddress } from "./data.js";
@@ -103,7 +103,7 @@ export async function pickProblem({ symbol, chain, address }) {
 /** Coins users picked beyond the standard list, most wanted first: `{ listed: [symbol], onchain: [{ chain, address }] }`. */
 export async function pickedCoins() {
   const count = new Map();
-  for (const w of await findRows("watchlist", { trade: true }, { limit: 1000 })) {
+  for (const w of await everyRow("watchlist", { trade: true })) {
     const listed = isListed(w);
     if (listed && UNIVERSE.includes(w.symbol)) continue;
     if (!listed && !isTokenAddress(w.chain, w.address)) continue;

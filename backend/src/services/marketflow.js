@@ -300,12 +300,13 @@ async function trendingPools(chain) {
 /** Snapshot pools on each chain for training, and report the unusual ones. */
 async function dexFlow() {
   const ts = new Date().toISOString();
-  // The trending feed allows few requests a minute, so its chains are read in turn.
+  // The trending feed allows about six requests a minute, so its chains are read in turn.
+  // Any faster and the last ones are refused on every run.
   const trendingLists = (async () => {
     const out = [];
     for (const c of DEX_FLOW_CHAINS) {
       out.push(await trendingPools(c).catch((err) => (console.warn(`[flow] trending ${c}:`, err.message), [])));
-      await new Promise((r) => setTimeout(r, 4000));
+      if (c !== DEX_FLOW_CHAINS.at(-1)) await new Promise((r) => setTimeout(r, 10_500));
     }
     return out;
   })();
@@ -318,7 +319,9 @@ async function dexFlow() {
     if (!byPool.has(key)) byPool.set(key, p);
   }
   const pairs = [...byPool.values()];
-  if (pairs.length) await insertRows("dex_snapshots", pairs.map((p) => ({ ...p, ts })));
+  // Each chain may fail alone. All of them failing is an outage, and must show as one.
+  if (!pairs.length) throw new Error("no pool data from any chain");
+  await insertRows("dex_snapshots", pairs.map((p) => ({ ...p, ts })));
   return pairs.map((p) => dexSpike(p)).filter(Boolean);
 }
 

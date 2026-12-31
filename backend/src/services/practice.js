@@ -5,7 +5,7 @@
  * limit, using live prices and the same costs.
  */
 import { costOf, summary } from "../ml/lab/record.js";
-import { findRows } from "../store.js";
+import { everyRow } from "../store.js";
 import { settleOrder } from "./executor.js";
 import { priceNow } from "./lab.js";
 import { exitReason } from "./onchain/trade.js";
@@ -24,7 +24,7 @@ function endOf(o, price, now) {
 }
 
 export async function closePractice({ priceOf = priceNow, now = Date.now() } = {}) {
-  const rows = await findRows("orders", { status: "filled_paper" }, { order: "created_at.asc", limit: 1000 });
+  const rows = await everyRow("orders", { status: "filled_paper" });
   let closed = 0;
   const prices = new Map();
   for (const o of rows) {
@@ -44,8 +44,8 @@ export async function closePractice({ priceOf = priceNow, now = Date.now() } = {
  * hand are left out, so practice mode stays a safe place to test them.
  */
 export async function practiceRecord(deviceId, now = Date.now()) {
-  const all = (await findRows("orders", { device_id: deviceId, mode: "paper" }, { limit: 1000 })).filter((o) => o.strategy);
-  const done = all.filter((o) => o.status === "settled" && now - Date.parse(o.settled_at) < WINDOW_MS).reverse();
+  const mine = async (status, opts) => (await everyRow("orders", { device_id: deviceId, mode: "paper", status }, opts)).filter((o) => o.strategy);
+  const [done, open] = await Promise.all([mine("settled", { since: ["settled_at", new Date(now - WINDOW_MS).toISOString()] }), mine("filled_paper")]);
   const s = summary(done.map((o) => Number(o.pnl_pct)));
   const profit = done.reduce((t, o) => t + (Number(o.pnl_usd) || 0), 0);
   const days = done.length ? (now - Date.parse(done[0].created_at)) / 86_400_000 : 0;
@@ -55,7 +55,7 @@ export async function practiceRecord(deviceId, now = Date.now()) {
   if (!(profit > 0)) missing.push("an overall profit in practice");
   return {
     proven: !missing.length, missing, profit_usd: Number(profit.toFixed(2)), days: Math.floor(days),
-    open: all.filter((o) => o.status === "filled_paper").length, ...s, needed: PRACTICE_PROOF,
+    open: open.length, ...s, needed: PRACTICE_PROOF,
     history: done.map((o) => ({ at: o.settled_at, pnl: Number(o.pnl_usd) || 0 })),
   };
 }

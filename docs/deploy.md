@@ -95,7 +95,7 @@ is the web app from step 3; Telegram signs people in, so there is no password.
 |---|---|
 | `BOT_TOKEN` | from BotFather |
 | `TELEGRAM_WEBHOOK_SECRET` | 16+ random characters: letters, digits, `_` and `-` only |
-| `ADMIN_CHAT_IDS` | your own Telegram user id. Admins can use `/kill` |
+| `ADMIN_CHAT_IDS` | your own Telegram user id, which `/id` in the bot tells you. It opens the admin area to you and nobody else |
 | `WEB_APP_URL` | only if the Mini App is not the first address in `CORS_ORIGINS` |
 | `PUBLIC_URL` | only if setup below reports it missing: the backend's address |
 
@@ -191,7 +191,7 @@ How the AI learns from all this is in [how-it-works.md](how-it-works.md).
 - [ ] Exchange keys: spot trading only, **withdrawals off**, and limited to known servers if
       the exchange allows it. Vercel's servers have no fixed address on the free plan.
 - [ ] The first order limit under **Account > Trading rules** is an amount you can lose.
-- [ ] `/kill on` and `/kill off` in the bot stop and resume trading.
+- [ ] `/kill on` and `/kill off` in the bot, or the same buttons under Account, Admin, stop and resume trading.
 - [ ] Only then set `LIVE_TRADING_ENABLED=true` on the backend and redeploy.
 
 Any key that was ever pasted in a chat, a screenshot or a commit must be replaced first.

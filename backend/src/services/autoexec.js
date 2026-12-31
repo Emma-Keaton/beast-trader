@@ -19,7 +19,7 @@ import { sizeFor } from "./evidence.js";
 import { followed, freshPicks } from "./lab.js";
 import { choiceOf } from "./performers.js";
 import { checkPrerequisites, liveReadiness } from "./gate.js";
-import { planOrder, executeOrder } from "./executor.js";
+import { planOrder, executeOrder, liveRisk } from "./executor.js";
 import { alertOrder, alertProposal } from "./tradealerts.js";
 import { findRows, getSettings, insertRow } from "../store.js";
 import { PROPOSAL_STATUS, buildProposal, isLive } from "./assisted.js";
@@ -106,8 +106,12 @@ export async function considerPick({ deviceId, pick, settings, snapshotFn = mark
   if (open.length >= risk.maxOpenPositions + (mode === "paper" ? PRACTICE_EXTRA_POSITIONS : 0)) return { action: "skipped", reasons: ["you already have as many open trades as your risk setting allows"] };
 
   if (mode === "live") {
-    const waiting = await findRows("proposals", { device_id: deviceId, symbol: plan.symbol, status: PROPOSAL_STATUS.PENDING }, { limit: 20 });
-    const skip = waiting.some((p) => isLive(p) && p.chain === plan.chain) ? "this trade is already waiting for you" : await skipReason(deviceId, plan);
+    const asked = await findRows("proposals", { device_id: deviceId, symbol: plan.symbol }, { limit: 20 });
+    const skip = asked.some((p) => isLive(p) && p.chain === plan.chain)
+      ? "this trade is already waiting for you"
+      : asked.some((p) => p.status === PROPOSAL_STATUS.DECLINED && p.plan?.lab_trade_id === pick.id)
+        ? "you already said no to this trade"
+        : await skipReason(deviceId, plan);
     if (skip) return { action: "skipped", reasons: [skip], quiet: true };
   }
 
@@ -123,6 +127,8 @@ export async function considerPick({ deviceId, pick, settings, snapshotFn = mark
     venue: plan.venue,
     chain: plan.chain,
     breakerOverride: breaker,
+    // Checked before asking, so nobody is asked to confirm a trade that would then be refused.
+    ...(mode === "live" ? await liveRisk(deviceId) : {}),
   });
   if (!gate.allowed) return { action: "refused", reasons: gate.failures.map((f) => f.detail), notional_usd: plan.notional_usd };
 

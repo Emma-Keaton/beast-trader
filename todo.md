@@ -3,7 +3,7 @@
 ## To go live in practice mode
 
 - [ ] Replace the bot token, worker key and Turso token used by the earlier version
-- [ ] Run `npm run cloud:connect` in `backend/`, with a fresh bot token at hand
+- [ ] Send `/id` to the bot and put the number in `ADMIN_CHAT_IDS`, which opens the admin area
 - [ ] See whether OKX, Coinbase and Binance answer from Vercel's servers (step 7)
 
 ## Before real money
@@ -23,7 +23,8 @@
 
 ## Later
 
-- [ ] An error alert service. Failures are only in the Vercel logs today
+- [ ] An error alert service. The admin hears about failing jobs, but failed page requests are
+      only in the Vercel logs
 - [ ] A licence file
 - [ ] Privy's wallet code brings in packages with 10 known security warnings. The offered fix
       is an older, incompatible version, so wait for an update

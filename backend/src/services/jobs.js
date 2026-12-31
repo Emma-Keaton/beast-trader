@@ -1,11 +1,14 @@
 /** Scheduled work, callable from a timer (long-running host) or a request (Vercel). */
 import { activeDevices, devicesWithWatchlist, loadState, saveState, insertNew, updateWhere } from "../store.js";
+import { config } from "../config.js";
+import { esc, sendMessage } from "../core/telegramApi.js";
+import { blockedUsers } from "./access.js";
 import { runOnce } from "./poller.js";
 import { runAutoExecutor } from "./autoexec.js";
 import { collectFlow } from "./marketflow.js";
 import { pollSources } from "./signals/sources.js";
 import { notifyMovements, notifySignal, sendDailySummaries, setupBot } from "./telegram.js";
-import { persistBreakers, syncSafety } from "./safety.js";
+import { syncSafety } from "./safety.js";
 import { warmExchange } from "./exchange.js";
 import { loadBoard, saveBoard } from "../ml/scoreboard.js";
 import { liveTradingEnabled } from "./executor.js";
@@ -17,7 +20,9 @@ import { judgeTips } from "./signals/hindsight.js";
 
 /** Work through devices a few at a time, stopping before the host's time limit. */
 async function eachDevice(fn, { budgetMs = 240_000, width = 4, devices = devicesWithWatchlist } = {}) {
-  const queue = await devices();
+  const blocked = await blockedUsers();
+  // In a new order each time, so when time runs out it is not always the same people who wait.
+  const queue = (await devices()).filter((d) => !blocked[d]).map((d) => [Math.random(), d]).sort((a, b) => a[0] - b[0]).map(([, d]) => d);
   const deadline = Date.now() + budgetMs;
   const out = { devices: queue.length, done: 0, failed: 0 };
   await Promise.all(
@@ -48,7 +53,6 @@ export const JOBS = {
     await Promise.all([syncSafety(), loadBoard()]);
     const r = await eachDevice(runOnce);
     await saveBoard();
-    await persistBreakers();
     return r;
   },
   signals: async () => {
@@ -60,6 +64,8 @@ export const JOBS = {
   daily: sendDailySummaries,
   /** Sells at the stop, target or time limit: practice, on-chain and exchange. */
   positions: async () => {
+    // First, or a result booked below would be counted on top of old numbers.
+    await syncSafety();
     const names = ["lab", "practice", "onchain", "exchange"];
     const parts = await Promise.allSettled([settle(), closePractice(), managePositions(), manageExchangePositions()]);
     parts.forEach((p, i) => p.status === "rejected" && console.error(`[positions] ${names[i]} failed:`, p.reason?.message));
@@ -88,8 +94,62 @@ const LEASE_MS = 330_000;
 /** Both of these can build strategy versions, so they must not overlap. */
 const SHARED_LEASE = { autoexec: "strategies", improve: "strategies" };
 
-/** Run a job unless another instance is already running it. */
-export async function runJob(name) {
+/** How often each job is expected, in minutes. The timetable itself is supabase/cron.sql. */
+const EVERY_MIN = { signals: 1, flow: 1, positions: 1, poll: 2, dex: 10, autoexec: 10, improve: 360, daily: 1440 };
+const FAILS_BEFORE_ALERT = 3;
+
+const pausedJobs = async () => (await loadState("jobs_paused")) ?? [];
+export async function pauseJob(name, on) {
+  const rest = (await pausedJobs()).filter((n) => n !== name);
+  await saveState("jobs_paused", on ? [...rest, name] : rest);
+}
+
+/** Tell the admin once when a job keeps failing, and once when it works again. */
+async function alertAdmins(text) {
+  await Promise.allSettled(config.telegram.adminIds.map((id) => sendMessage(id, text)));
+}
+
+/** Keep how the last run went. A problem here must never fail the job itself. */
+async function noteRun(name, started, result, error) {
+  try {
+    const before = (await loadState(`job:${name}`)) ?? {};
+    const fails = error ? (before.fails ?? 0) + 1 : 0;
+    const now = Date.now();
+    await saveState(`job:${name}`, { at: new Date(now).toISOString(), ms: now - started, ok: !error, error, fails, result, ok_at: error ? (before.ok_at ?? null) : new Date(now).toISOString() });
+    if (fails === FAILS_BEFORE_ALERT) await alertAdmins(`⚠️ <b>The ${esc(name)} job has failed ${fails} times in a row</b>\n${esc(error)}`);
+    if (!error && before.fails >= FAILS_BEFORE_ALERT) await alertAdmins(`✅ The ${esc(name)} job works again.`);
+  } catch (err) {
+    console.warn(`[jobs] ${name}: could not keep the result:`, err.message);
+  }
+}
+
+/** Some jobs do several things and report the part that failed instead of stopping. */
+const failedPart = (r) => Object.entries(r ?? {}).filter(([, v]) => v?.error === true).map(([k]) => `${k} failed`).join(", ") || null;
+
+export async function jobReport(now = Date.now()) {
+  const [rows, paused] = await Promise.all([Promise.all(Object.keys(EVERY_MIN).map((n) => loadState(`job:${n}`))), pausedJobs()]);
+  return Object.entries(EVERY_MIN).map(([name, every], i) => ({
+    name, every_min: every, paused: paused.includes(name), ...(rows[i] ?? { at: null }),
+    // Three turns missed means the timetable has stopped, which no job can report about itself.
+    late: !paused.includes(name) && Boolean(rows[i]) && now - Date.parse(rows[i].at) > (3 * every + 5) * 60_000,
+  }));
+}
+
+/** Run a job unless it is paused or another instance is already running it. */
+export async function runJob(name, { byHand = false } = {}) {
+  if (!byHand && (await pausedJobs()).includes(name)) return { skipped: "paused by the admin" };
+  const started = Date.now();
+  try {
+    const r = await runInTurn(name);
+    if (r && !r.skipped) await noteRun(name, started, r, failedPart(r));
+    return r;
+  } catch (err) {
+    await noteRun(name, started, null, String(err?.message ?? err).slice(0, 300));
+    throw err;
+  }
+}
+
+async function runInTurn(name) {
   // improve runs four times a day; waiting out a scan beats losing six hours.
   const tries = name === "improve" ? 12 : 1;
   for (let i = 0; i < tries; i++) {

@@ -220,6 +220,7 @@ export type RiskResult = { profile: RiskProfile; settings: DeviceSettings; descr
 
 /** What the app may do, resolved by the server. */
 export type Capabilities = {
+  admin?: boolean;
   trading_mode: "paper" | "live";
   trade_authority: "auto" | "approve";
   isPaper: boolean;
@@ -235,6 +236,8 @@ export type Results = { trades: number; win_rate: number | null; average: number
 
 /** One of the AI's strategies and how it is doing. `average` and `total` are fractions: 0.02 is 2%. */
 export interface Strategy {
+  /** Switched off for everybody by the admin. */
+  paused?: boolean;
   id: string;
   name: string;
   plain: string;
@@ -414,9 +417,64 @@ export const api = {
   removeSignalSource: (id: string) => request<{ ok: boolean }>(`/api/signal-sources/${encodeURIComponent(id)}`, { method: "DELETE" }),
   signalPrefs: () => request<SignalPrefs>("/api/user-preferences"),
   saveSignalPrefs: (p: Partial<SignalPrefs>) => request<SignalPrefs>("/api/user-preferences", { method: "PUT", body: JSON.stringify(p) }),
+  /** Whether the exchange accepts the saved key, and whether that key could move money out. */
+  checkExchange: (id: string) => request<{ ok: boolean; reason: string | null; can_withdraw: boolean | null }>(`/api/exchanges/${encodeURIComponent(id)}/check`, { method: "POST" }),
+
+  // The server answers these for the admin only.
+  adminOverview: () => request<AdminOverview>("/api/admin/overview"),
+  adminUsers: () => request<AdminUser[]>("/api/admin/users"),
+  adminTrades: () => request<(Order & { device_id: string })[]>("/api/admin/trades"),
+  adminDecisions: () => request<AdminDecision[]>("/api/admin/decisions"),
+  adminLog: () => request<{ id: string; action: string; target: string | null; created_at: string }[]>("/api/admin/log"),
+  adminSafety: (body: AdminAction) => request("/api/admin/safety", { method: "POST", body: JSON.stringify(body) }),
+  adminJob: (name: string, action: "run" | "pause" | "resume") => request(`/api/admin/jobs/${name}`, { method: "POST", body: JSON.stringify({ action }) }),
+  adminUser: (id: string, action: string) => request(`/api/admin/users/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ action }) }),
+  adminStrategy: (id: string, on: boolean) => request(`/api/admin/strategies/${id}`, { method: "PUT", body: JSON.stringify({ on }) }),
 };
 
 // ── shared types ───────────────────────────────────────────
+export type AdminAction = { action: "stop" | "stop_all" | "resume" } | { action: "clear"; id: string };
+export interface AdminJob {
+  name: string;
+  every_min: number;
+  paused: boolean;
+  /** It has missed several turns. */
+  late: boolean;
+  at: string | null;
+  ms?: number;
+  ok?: boolean;
+  error?: string | null;
+  fails?: number;
+  result?: Record<string, unknown> | null;
+}
+interface AdminTotals { open: number; open_usd: number; finished_24h: number; result_24h: number }
+export interface AdminOverview {
+  problems: string[];
+  database: { connected: boolean; detail: string };
+  network: string;
+  live_enabled: boolean;
+  wallets_enabled: boolean;
+  safety: { halted: boolean; exitsHalted: boolean; reason: string; at: string | null; stops: { id: string; state: "closed" | "warning" | "open"; reason: string }[] };
+  users: { total: number; new_24h: number; live: number; blocked: number };
+  paper: AdminTotals;
+  live: AdminTotals;
+  jobs: AdminJob[];
+  strategies: { id: string; name: string; level: string; open: number; on: boolean }[];
+  sources: { name: string; ok: boolean; waiting?: boolean }[];
+}
+export interface AdminUser {
+  id: string;
+  joined: string;
+  mode: "paper" | "live";
+  autopilot: boolean;
+  blocked: string | null;
+  exchanges: string[];
+  wallet: boolean;
+  open_paper: number;
+  open_live: number;
+}
+export interface AdminDecision { id: string; at: string; user: string; symbol: string; action: string; reasons: string[]; usd: number | null }
+
 export interface Token {
   id?: string;
   symbol: string;

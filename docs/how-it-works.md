@@ -161,7 +161,8 @@ in `services/gate.js`. Each check answers with a reason. Real money needs all of
 2. The user switched to real money and confirmed it.
 3. For the AI: a Proven strategy, and a profit from that user's own practice trades.
 4. An order inside the user's limits: size, total, daily loss.
-5. No stop in force, from `/kill` or from a run of losses.
+5. No stop in force, from the admin or from a run of losses. A stop on new trades leaves
+   stop losses and targets working. Only Stop everything switches selling off too.
 
 Going back to practice is always allowed, with no conditions.
 
@@ -183,6 +184,21 @@ server's key can only swap in it, a rule Privy enforces. The app never asks for 
 
 **Keys** are encrypted with a key made from `JWT_SECRET`, never logged, and never sent back to
 the browser. The database's `service_role` key passes every row rule, so it stays on the server.
+
+## The admin area
+
+Account, Admin, or `/admin` in the bot. It opens only for the Telegram ids in
+`ADMIN_CHAT_IDS`, signed in within the last day. To everyone else the server answers as
+if it did not exist.
+
+- **Status:** stop or resume trading, clear safety stops, switch a strategy off for all.
+- **Jobs:** when each last ran and what it did, run now, pause. A Telegram message arrives
+  when a job fails three times in a row. The job that sells at stop losses can't be paused.
+- **Users:** autopilot, move to practice, block. A blocked person's open trades still close.
+  Nobody can be moved to real money from here.
+- **Activity:** recent trades, the AI's decisions with reasons, and every admin action.
+
+Keys and wallet details are never shown. Opening real-money trading stays a server setting.
 
 ## Signing in
 

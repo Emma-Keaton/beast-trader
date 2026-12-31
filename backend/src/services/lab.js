@@ -16,7 +16,7 @@ import { costOf, judge } from "../ml/lab/record.js";
 import { BAR_MS, FEATURES, STRATEGIES, STRATEGY_IDS, WARMUP, featuresAt, levels, series, wants } from "../ml/lab/strategies.js";
 import { profileFor } from "../ml/chains.js";
 import { TtlCache } from "../core/cache.js";
-import { findRows, insertNew, insertRow, loadState, saveState, updateWhere } from "../store.js";
+import { everyRow, findRows, insertNew, insertRow, loadState, saveState, updateWhere } from "../store.js";
 import { UNIVERSE, listedCoins, market, moodHistory } from "./bars.js";
 import { pairByAddress } from "./data.js";
 import { pickedCoins } from "./performers.js";
@@ -325,7 +325,7 @@ export async function priceNow({ venue, chain, symbol, token_mint }) {
 }
 
 export async function settle({ priceOf = priceNow, now = Date.now() } = {}) {
-  const rows = await findRows("lab_trades", { status: "open" }, { limit: 1000 });
+  const rows = await everyRow("lab_trades", { status: "open" }, { order: "opened_at.asc,id.asc" });
   let closed = 0;
   for (const t of rows) {
     const price = await priceOf(t).catch(() => null);
@@ -367,9 +367,16 @@ export function standings() {
   }, 60_000);
 }
 
-/** Strategies this user copies: everything not losing, minus the ones they turned off. */
+/** Strategies the admin switched off for everybody. They keep practising, so their record goes on. */
+export const strategiesOffForAll = async () => (await loadState("strategies_off")) ?? [];
+export async function setStrategyForAll(id, on) {
+  const off = (await strategiesOffForAll()).filter((x) => x !== id);
+  await saveState("strategies_off", on ? off : [...off, id]);
+}
+
+/** Strategies this user copies: everything not losing, minus the ones they or the admin turned off. */
 export async function followed(settings) {
-  const off = new Set(Array.isArray(settings?.strategies_off) ? settings.strategies_off : []);
+  const off = new Set([...(Array.isArray(settings?.strategies_off) ? settings.strategies_off : []), ...(await strategiesOffForAll())]);
   return (await standings()).filter((s) => !off.has(s.id) && s.level !== "weak" && s.level !== "preparing");
 }
 

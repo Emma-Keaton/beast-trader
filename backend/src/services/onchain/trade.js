@@ -5,7 +5,7 @@
  * sale closes it, so profit and loss here always comes from money that moved.
  */
 import { config } from "../../config.js";
-import { findRows, getSettings, insertRow, updateRow, updateWhere } from "../../store.js";
+import { everyRow, getSettings, insertRow, updateRow, updateWhere } from "../../store.js";
 import { recordLive } from "../../ml/chains.js";
 import { resolveHorizonMs } from "../../ml/paper.js";
 import { pairByAddress } from "../data.js";
@@ -25,7 +25,7 @@ const PENDING = ["submitting", "submitted_live"];
 const ABANDONED_MS = 10 * 60_000;
 
 const usdOf = (chain, raw) => Number(fromRaw(raw, CHAINS[chain].usdcDecimals).toFixed(6));
-const liveOrders = (where) => findRows("orders", { ...LIVE, ...where }, { limit: 500 });
+const liveOrders = (where) => everyRow("orders", { ...LIVE, ...where });
 const statusOf = { filled: "filled_live", failed: "live_failed", unknown: "submitted_live" };
 
 /** Why this order cannot be sent, before anything is spent. */
@@ -204,7 +204,7 @@ export async function managePositions({ priceOf = async (o) => (await pairByAddr
   for (const o of rows.filter((r) => r.status !== "filled_live")) await guard(o, async () => (await reconcile(o), out.checked++));
 
   const safety = await syncSafety();
-  if (!safety.ok || safety.halted) return { ...out, halted: true };
+  if (!safety.ok || safety.exitsHalted) return { ...out, halted: true };
   for (const o of rows.filter((r) => r.status === "filled_live")) {
     await guard(o, async () => {
       out.open++;
@@ -222,4 +222,4 @@ export async function managePositions({ priceOf = async (o) => (await pairByAddr
 }
 
 /** What the wallet page shows. */
-export const openPositions = async (deviceId) => (await liveOrders({ device_id: deviceId })).filter((o) => [...HOLDING, ...PENDING].includes(o.status));
+export const openPositions = async (deviceId) => (await liveOrders({ device_id: deviceId })).filter((o) => [...HOLDING, ...PENDING].includes(o.status)).reverse();

@@ -1,10 +1,10 @@
-import { useEffect } from "react";
+import { Suspense, lazy, useEffect } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Tour, Welcome } from "./components/Onboarding";
 import { TelegramGate } from "./components/TelegramGate";
 import { Layout } from "./components/Layout";
 import { ToastProvider } from "./components/Toast";
-import { LogoSync } from "./components/ui";
+import { LogoSync, SkeletonRows } from "./components/ui";
 import { AppStateProvider } from "./lib/state";
 import { useTelegramFrame } from "./lib/telegram";
 import Home from "./pages/Home";
@@ -21,6 +21,9 @@ import Exchanges from "./pages/account/Exchanges";
 import HelpPage from "./pages/account/HelpPage";
 import Rules from "./pages/account/Rules";
 import WalletPage from "./pages/Wallet";
+
+/** Loaded only when opened, since almost nobody can. */
+const Admin = lazy(() => import("./pages/admin/Admin"));
 
 /** Where pages used to live. Old links in bot messages still open the right one. */
 const MOVED = {
@@ -70,6 +73,7 @@ export default function App() {
             <Route path="/account/rules" element={<Rules />} />
             <Route path="/account/app" element={<AppSettings />} />
             <Route path="/account/help" element={<HelpPage />} />
+            <Route path="/admin/*" element={<Suspense fallback={<SkeletonRows n={4} />}><Admin /></Suspense>} />
             {Object.entries(MOVED).map(([from, to]) => <Route key={from} path={from} element={<Navigate to={to} replace />} />)}
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

@@ -5,6 +5,8 @@ import { api, type Progress, type WalletView } from "./api";
 type AppState = {
   mode: "paper" | "live" | null;
   authority: "auto" | "approve";
+  /** Only decides whether the admin page is offered. The server checks every request. */
+  admin: boolean;
   /** Trades waiting for a yes or no. */
   pending: number;
   wallet: WalletView | null;
@@ -19,7 +21,7 @@ type AppState = {
 const Ctx = createContext<AppState | null>(null);
 
 export function AppStateProvider({ children }: { children: ReactNode }) {
-  const [caps, setCaps] = useState<{ mode: "paper" | "live"; authority: "auto" | "approve" } | null>(null);
+  const [caps, setCaps] = useState<{ mode: "paper" | "live"; authority: "auto" | "approve"; admin: boolean } | null>(null);
   const [pending, setPending] = useState(0);
   const [wallet, setWallet] = useState<WalletView | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
@@ -27,7 +29,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     await Promise.all([
-      api.capabilities().then((c) => setCaps({ mode: c.trading_mode, authority: c.trade_authority })).catch(() => {}),
+      api.capabilities().then((c) => setCaps({ mode: c.trading_mode, authority: c.trade_authority, admin: c.admin === true })).catch(() => {}),
       api.proposals().then((r) => setPending(r.proposals?.length ?? 0)).catch(() => {}),
       api.wallet().then(setWallet).catch(() => {}),
     ]);
@@ -47,7 +49,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<AppState>(
-    () => ({ mode: caps?.mode ?? null, authority: caps?.authority ?? "approve", pending, wallet, progress, refresh, finish, touring, setTouring }),
+    () => ({ mode: caps?.mode ?? null, authority: caps?.authority ?? "approve", admin: caps?.admin ?? false, pending, wallet, progress, refresh, finish, touring, setTouring }),
     [caps, pending, wallet, progress, refresh, finish, touring],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

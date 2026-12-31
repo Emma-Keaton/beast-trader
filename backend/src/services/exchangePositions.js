@@ -6,7 +6,7 @@
  * sale closes it. Only coins the app bought are ever sold; whatever else the
  * user keeps on the exchange is never touched.
  */
-import { findRows, getSettings, updateRow, updateWhere } from "../store.js";
+import { everyRow, getSettings, updateRow, updateWhere } from "../store.js";
 import { recordLive } from "../ml/chains.js";
 import { fetchBalance, fetchFills, placeOrder, tradingPair } from "./exchange.js";
 import { creditSource, liveTradingEnabled } from "./executor.js";
@@ -20,7 +20,7 @@ const FEES = 0.002;
 /** How long an exchange gets to report what happened to an order. */
 const UNSURE_MS = 5 * 60_000;
 
-const live = (where) => findRows("orders", { ...LIVE, ...where }, { limit: 500 });
+const live = (where) => everyRow("orders", { ...LIVE, ...where });
 const save = async (o, patch) => (await updateRow("orders", o.id, patch), { ...o, ...patch });
 
 /** What this device holds through the app on its exchange. */
@@ -102,7 +102,7 @@ export async function manageExchangePositions({ priceOf = priceNow, sell, balanc
         continue;
       }
       out.open++;
-      if (!safety.ok || safety.halted || (await getSettings(o.device_id))?.trading_mode !== "live") continue;
+      if (!safety.ok || safety.exitsHalted || (await getSettings(o.device_id))?.trading_mode !== "live") continue;
       const price = await priceOf(o);
       const why = exitReason(o, price);
       if (!why || !price) continue;
