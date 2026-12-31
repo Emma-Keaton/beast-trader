@@ -1,4 +1,4 @@
-import { getSettings, putSettings } from "../store.js";
+import { editSettings } from "../store.js";
 /**
  * Risk profile: one continuous slider, three sectors.
  *
@@ -178,18 +178,19 @@ export function riskProfile(position) {
  */
 
 export async function applyRiskProfile(deviceId, position) {
-  const settings = (await getSettings(deviceId).catch(() => null)) ?? {};
   const profile = riskProfile(position);
-  const merged = applyProfile(settings, profile);
-  await putSettings(deviceId, merged);
+  const merged = await editSettings(deviceId, (s) => applyProfile(s, profile));
   return { profile, settings: merged };
 }
 export function applyProfile(settings = {}, profile) {
+  const ceiling = settings.own_max_order_usd !== undefined ? settings.own_max_order_usd : Number.isFinite(settings.risk_level) ? null : (settings.max_order_usd ?? null);
   return {
     ...settings,
     risk_level: profile.position,
     risk_sector: profile.sector,
-    max_order_usd: Math.min(settings.max_order_usd ?? Infinity, profile.maxOrderUsd),
+    // The user's own ceiling is kept apart, or lowering the slider once would cap every later setting.
+    own_max_order_usd: ceiling,
+    max_order_usd: Math.min(ceiling ?? Infinity, profile.maxOrderUsd),
     auto_trade_min_confidence: profile.minConfidence,
     max_daily_loss_usd: profile.maxDailyLossUsd,
     max_open_positions: profile.maxOpenPositions,

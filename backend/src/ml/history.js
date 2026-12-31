@@ -19,7 +19,7 @@ import { config } from "../config.js";
 import { getJSON as httpGet } from "../core/http.js";
 
 const CG = "https://api.coingecko.com/api/v3";
-const BN = "https://api.binance.com/api/v3";
+const BN = "https://data-api.binance.vision/api/v3";
 const CACHE_DIR = path.join(config.dataDir, "history");
 const CACHE_TTL = 12 * 3600_000;
 

@@ -21,7 +21,7 @@ import { config } from "../config.js";
  * trained v2 keeps working, and a fresh `npm run train` promotes itself to v3
  * on the next reload without a restart.
  */
-const MODEL_FILES = ["direction-v3.json", "direction-v2.json"].map((f) => path.join(config.dataDir, "models", f));
+const MODEL_FILES = ["direction-v3.json", "direction-v2.json"].map((f) => path.join(config.modelsDir, f));
 
 /**
  * The file tests exist-check against: whichever trained model this data root

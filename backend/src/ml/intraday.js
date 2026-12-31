@@ -156,7 +156,7 @@ export function lastBarTime(bars) {
 }
 /* ── the collector runner ─────────────────────────────────────────────────── */
 
-const BN = "https://api.binance.com/api/v3";
+const BN = "https://data-api.binance.vision/api/v3";
 
 function fileFor(pair, interval) {
   return path.join(config.dataDir, "history", "intraday", `${pair}-${interval}.json`);

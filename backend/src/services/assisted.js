@@ -1,41 +1,26 @@
+import { updateRow, updateWhere } from "../store.js";
+import { executeOrder } from "./executor.js";
+import { marketSnapshot } from "./snapshot.js";
+
 /**
- * Assisted mode: the auto-trader proposes, the human signs.
+ * Confirm-each-trade: the app proposes, the user presses Confirm.
  *
- * The goal this serves. The user connects a venue once, picks a trading mode and
- * picks the tokens to watch; after that they should not have to operate anything.
- * Assisted mode is the only way to reach that for a wallet, and it is a real
- * answer rather than a consolation prize: the auto-trader does all the work of
- * deciding *what* to trade, *when*, and *how much*, and the human contributes a
- * single signature at the moment capital actually moves.
- *
- * Why the signature is unavoidable for wallets. A CEX key lives on the server, so
- * the server can sign. A wallet key lives in a browser extension, so it cannot.
- * There is no connector that changes this — only session keys (Solana) or a
- * spending policy / ERC-4337 module (EVM) let a program act unattended, and both
- * are a bounded-authority grant the user must sign for explicitly. Assisted mode
- * is the version that requires no such grant.
- *
- * The design rule that matters: **the app never holds key material and never
- * decides to spend.** It builds a proposal, shows the user exactly what it is, and
- * waits. If the user walks away, nothing happens. If the app is compromised, the
- * attacker can propose trades — which the user still sees and still refuses —
- * but cannot sign one.
- *
- * This is meaningfully weaker than autonomous CEX trading, and the UI must not
- * pretend otherwise. What it buys is that the failure mode is "nothing happened",
- * not "money moved".
+ * The app does the work of deciding what, when and how much; nothing is sent
+ * until the user confirms that specific trade. If they walk away, nothing happens.
  */
 
 export const PROPOSAL_STATUS = {
-  /** Built, waiting on the user to sign. */
+  /** Built, waiting for the user. (The stored value keeps its original name.) */
   PENDING: "pending_signature",
-  /** The user signed and the venue accepted it. */
+  /** The user pressed Confirm and the order is being sent. */
+  CONFIRMING: "confirming",
+  /** Confirmed, and the venue accepted it. */
   EXECUTED: "executed",
   /** The user declined, or the window lapsed. */
   DECLINED: "declined",
-  /** Signed, sent, rejected by the venue. */
+  /** Confirmed, but not placed. */
   FAILED: "failed",
-  /** Expired before it was signed. */
+  /** Expired before it was confirmed. */
   EXPIRED: "expired",
 };
 
@@ -87,7 +72,7 @@ export function buildProposal(plan, { probUp = null, confidence = null, model = 
       confidence,
       expected_move: expectedMove,
       // The cost the user is about to pay, next to the move it is meant to
-      // capture. If these are close, the trade is not worth signing and the UI
+      // capture. If these are close, the trade is not worth making and the UI
       // should say so rather than presenting it as a normal opportunity.
       round_trip_cost_bps: costBps,
       edge_after_cost:
@@ -95,8 +80,8 @@ export function buildProposal(plan, { probUp = null, confidence = null, model = 
           ? Number((expectedMove - costBps / 1e4).toFixed(6))
           : null,
     },
-    // Filled in by the wallet layer after the user signs. Kept on the row so a
-    // completed trade can be audited against what was actually proposed.
+    // Everything needed to place exactly this trade once it is confirmed.
+    plan,
     signature: null,
     venue_order_id: null,
     decided_at: null,
@@ -151,21 +136,38 @@ export function shouldPropose(proposal, { gate = null, expectedMove = null, cost
   return { ok: true };
 }
 
-/**
- * What the user should be told about this mode, in one sentence.
- *
- * Surfaced in the UI so assisted mode never reads as full autonomy. The honest
- * framing is that the app proposes and the user signs; the risk that matters is
- * signing something you did not read.
- */
-export function describeMode(style) {
-  if (style === "autonomous") {
-    return "The app trades on its own, using the API keys you connected. Only for venues where that is possible.";
-  }
-  if (style === "assisted") {
-    return "The app decides what to trade and when. You sign each trade in your wallet. Your keys never leave it.";
-  }
-  return "Paper trading only. No orders leave this machine.";
-}
+/** How far the price may move between proposing and confirming. */
+const MAX_CONFIRM_DRIFT = 0.02;
 
-/* ── tests ────────────────────────────────────────────────────────────────── */
+/**
+ * The user pressed Confirm. The status change is the claim, so a double tap
+ * places one order. A trade that could not be placed goes back to waiting, so
+ * the user can fix the cause and try again until it expires.
+ */
+export async function confirmProposal(deviceId, id, { snapshotFn = marketSnapshot } = {}) {
+  const [p] = await updateWhere("proposals", { id, device_id: deviceId, status: PROPOSAL_STATUS.PENDING }, { status: PROPOSAL_STATUS.CONFIRMING });
+  if (!p) return { status: 409, error: "This trade was already decided." };
+  const finish = (status, note) => updateRow("proposals", id, { status, note, decided_at: status === PROPOSAL_STATUS.PENDING ? null : new Date().toISOString() });
+  try {
+    if (!isLive({ ...p, status: PROPOSAL_STATUS.PENDING }) || !p.plan) {
+      await finish(PROPOSAL_STATUS.EXPIRED, "expired before it was confirmed");
+      return { status: 409, error: "This trade has expired. Prices move quickly, so the app will suggest a new one." };
+    }
+    const dex = p.plan.venue === "dex";
+    const now = await snapshotFn({ symbol: p.symbol, ...(dex ? { chain: p.chain, address: p.token_mint ?? undefined } : {}) });
+    const price = Number(now?.price_usd);
+    if (!(price > 0) || Math.abs(price / Number(p.limit_price) - 1) > MAX_CONFIRM_DRIFT) {
+      await finish(PROPOSAL_STATUS.EXPIRED, "the price moved too far");
+      return { status: 409, error: "The price has moved too far since this was suggested, so it was not placed." };
+    }
+    const qty = Number((p.plan.notional_usd / price).toFixed(8));
+    const order = await executeOrder(deviceId, { ...p.plan, mode: "live", limit_price: price, qty }, { confirmedByUser: true });
+    const placed = /^(filled|submitted|settled|closing)/.test(order.status);
+    await finish(placed ? PROPOSAL_STATUS.EXECUTED : PROPOSAL_STATUS.PENDING, order.note ?? null);
+    return placed ? { order } : { status: 409, error: order.note ?? "The order was not placed.", order };
+  } catch (err) {
+    console.error("[proposals] confirm failed:", err.message);
+    await finish(PROPOSAL_STATUS.FAILED, "something went wrong; check your trades before trying again");
+    return { status: 500, error: "Something went wrong. Check your trades before trying again." };
+  }
+}

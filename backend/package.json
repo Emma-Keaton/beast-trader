@@ -1,27 +1,34 @@
 {
-    "name":  "beast-trader-backend",
-    "version":  "0.1.0",
-    "private":  true,
-    "type":  "module",
-    "main":  "src/index.js",
-    "scripts":  {
-                    "dev":  "node --watch src/index.js",
-                    "start":  "node src/index.js",
-                    "test":    "node --test --env-file-if-exists=.env.test --import=./scripts/test-env.js",
-        "pretest":  "node --env-file-if-exists=.env.test scripts/reset-test-data.js",
-        "check":  "npm run lint && npm test",
-                    "train":  "node scripts/train.js",
-                    "lint":  "oxlint src scripts tests",
-                    "collect":  "node scripts/intraday-collect.js",
-                    "test:local":  "node --test"
-                },
-    "dependencies":  {
-                         "ccxt":  "^4.5.84",
-                         "cors":  "^2.8.5",
-                         "express":  "^4.21.2",
-                         "jsonwebtoken":  "^9.0.2"
-                     },
-    "engines":  {
-                    "node":  "\u003e=20"
-                }
+  "name": "beast-trader-backend",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Beast-Trader backend API: market data, signal interpretation, trade gate and execution",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "dev": "node --watch src/index.js",
+    "start": "node src/index.js",
+    "pretest": "node --env-file-if-exists=.env.test scripts/reset-test-data.js",
+    "test": "node --test --env-file-if-exists=.env.test --import=./scripts/test-env.js",
+    "check": "npm run lint && npm test",
+    "lint": "oxlint src scripts tests api",
+    "train": "node scripts/train.js",
+    "collect": "node scripts/intraday-collect.js",
+    "model:export": "node --env-file-if-exists=.env scripts/model.js export",
+    "model:import": "node --env-file-if-exists=.env scripts/model.js import",
+    "privy:setup": "node --env-file-if-exists=.env scripts/privy-setup.js"
+  },
+  "dependencies": {
+    "ccxt": "^4.5.84",
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2",
+    "onnxruntime-web": "^1.31.1"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "overrides": {
+    "ws": "^8.23.4"
+  }
 }

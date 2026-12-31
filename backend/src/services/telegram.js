@@ -1,0 +1,352 @@
+/** The Telegram bot: command handlers, signal messages and its one-time setup. */
+import { config } from "../config.js";
+import { telegramIdentity } from "../auth.js";
+import { callTelegram, esc, openApp, sendMessage } from "../core/telegramApi.js";
+import { signedUsd } from "./tradealerts.js";
+import { deleteRow, editSettings, findRows, getSettings, insertNew, putSettings, updateWhere } from "../store.js";
+import { recentMovements } from "./marketflow.js";
+import { chainMovers } from "./data.js";
+import { marketSnapshot } from "./snapshot.js";
+import { research } from "./research.js";
+import { setTradingMode } from "./gate.js";
+import { setKillSwitch, syncSafety } from "./safety.js";
+import { executeSignal, ingest, prefsOf, savePrefs } from "./signals/pipeline.js";
+import { resolveSource } from "./signals/sources.js";
+
+const usd = (n) => `$${Number(n ?? 0).toLocaleString("en-US", { maximumFractionDigits: Number(n) < 1 ? 6 : 2 })}`;
+const compact = (n) => `$${Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(n)}`;
+const isAdmin = (id) => config.telegram.adminIds.includes(String(id));
+
+/** Describe an interpreted signal, with a button when there is something to decide. */
+export function signalMessage({ signal, order, reason }) {
+  const s = signal.structured;
+  if (signal.kind === "whale") {
+    return { text: `🐋 <b>${esc(s.symbol ?? "Whale move")}</b>: ${compact(s.whale.amount_usd)} ${esc(s.whale.flow)}` };
+  }
+  if (signal.kind !== "trade") return { text: "I couldn't find a trade in that message." };
+  const lines = [
+    `${s.side === "sell" ? "🔴 SELL" : s.side === "buy" ? "🟢 BUY" : "❔"} <b>${esc(s.symbol ?? "unknown coin")}</b>`,
+    `Entry: ${s.entry.length ? s.entry.map(usd).join(" – ") : "market"}`,
+    `Stop: ${s.stop_loss === null ? "not given" : usd(s.stop_loss)}`,
+    `Targets: ${s.take_profits.length ? s.take_profits.map(usd).join(", ") : "not given"}`,
+    `Score: ${Math.round(signal.confidence * 100)}% (clarity and source record, not odds of profit)`,
+  ];
+  if (order) lines.push("", signal.status === "executed" ? `✅ ${order.mode === "live" ? "LIVE" : "Practice"} order: ${esc(order.status)}` : `⛔ ${esc(order.note)}`);
+  else if (reason ?? signal.status_reason) lines.push("", esc(reason ?? signal.status_reason));
+  const open = signal.status === "new";
+  return {
+    text: lines.join("\n"),
+    ...(open ? { reply_markup: { inline_keyboard: [[{ text: "Trade this", callback_data: `x:${signal.id}` }, { text: "Ignore", callback_data: `i:${signal.id}` }]] } } : {}),
+    ...(signal.status === "proposed" ? openApp("Review it", "/trades") : {}),
+  };
+}
+
+/** Tell a Telegram user about an interpreted signal. Browser-only users have no chat. */
+export async function notifySignal(deviceId, result) {
+  if (!deviceId.startsWith("tg:") || result.duplicate || result.signal.kind !== "trade") return;
+  if (!prefsOf(await getSettings(deviceId)).notify_signals) return;
+  const { text, ...extra } = signalMessage(result);
+  await sendMessage(deviceId.slice(3), text, extra);
+}
+
+const FLOW_WORD = { buy: "bought", sell: "sold", inflow: "moved to an exchange", outflow: "left an exchange", transfer: "transferred" };
+const flowLine = (m) => `• <b>${esc(m.symbol)}</b> ${compact(m.amount_usd)} ${FLOW_WORD[m.side] ?? esc(m.side)} <i>(${esc(m.chain)})</i>`;
+
+/** Alert opted-in users to the largest new movements, at most once per pass. */
+export async function notifyMovements(movements, { minUsd = 5_000_000, max = 5 } = {}) {
+  const top = movements.filter((m) => m.amount_usd >= minUsd || (m.kind === "dex_spike" && m.amount_usd >= 250_000)).sort((a, b) => b.amount_usd - a.amount_usd).slice(0, max);
+  if (!top.length || !config.telegram.botToken) return 0;
+  const users = (await everyone()).filter((r) => r.device_id.startsWith("tg:") && prefsOf(r.settings).notify_whales);
+  const text = `🐋 <b>Big moves</b>\n${top.map(flowLine).join("\n")}`;
+  // Telegram allows about 30 messages a second across all chats.
+  for (let i = 0; i < users.length; i += 25) {
+    await Promise.allSettled(users.slice(i, i + 25).map((u) => sendMessage(u.device_id.slice(3), text)));
+    if (i + 25 < users.length) await new Promise((r) => setTimeout(r, 1000));
+  }
+  return users.length;
+}
+
+const HELP = `<b>Beast Trader</b>
+Practice mode is on by default: no real money moves.
+
+Tap the button below to open the app. Paste or forward any trading signal and I'll read it.
+
+/analyze SOL – what the model thinks
+/scan solana – top movers on a chain
+/whales – latest big movements
+/signals – recent signals
+/sources – channels you follow
+/addsource @channel – follow a public channel
+/removesource @channel
+/auto on|off – trade clear signals automatically
+/mode – practice or live
+/status – safety and settings
+/wallet – set up a trading wallet or exchange
+/daily – your last 24 hours
+/alerts – choose which messages I send`;
+
+const DAY = 24 * 3600_000;
+
+/** One user's last 24 hours, or null when nothing happened. */
+export async function dailySummary(deviceId) {
+  const since = Date.now() - DAY;
+  const orders = await findRows("orders", { device_id: deviceId }, { limit: 500 });
+  const lines = [];
+  // Practice and real results are never added together.
+  for (const [mode, name] of [["live", "LIVE"], ["paper", "Practice"]]) {
+    const mine = orders.filter((o) => (o.mode === "live" ? "live" : "paper") === mode);
+    const opened = mine.filter((o) => /^(filled|settled)/.test(o.status ?? "") && Date.parse(o.created_at) >= since).length;
+    const done = mine.filter((o) => o.settled_at && Date.parse(o.settled_at) >= since).sort((a, b) => b.pnl_usd - a.pnl_usd);
+    if (!opened && !done.length) continue;
+    lines.push(`<b>${name}</b>: ${opened} opened, ${done.length} finished`);
+    if (!done.length) continue;
+    const wins = done.filter((o) => Number(o.pnl_usd) > 0).length;
+    lines.push(`Result ${signedUsd(done.reduce((t, o) => t + Number(o.pnl_usd ?? 0), 0))} · ${wins} of ${done.length} won`);
+    lines.push(`Best ${esc(done[0].symbol)} ${signedUsd(done[0].pnl_usd)}, worst ${esc(done.at(-1).symbol)} ${signedUsd(done.at(-1).pnl_usd)}`);
+  }
+  return lines.length ? `📊 <b>Your last 24 hours</b>\n${lines.join("\n")}` : null;
+}
+
+/** Every user's settings, read in pages: one answer holds at most 1000 rows. */
+async function everyone() {
+  const all = [];
+  for (let offset = 0; ; offset += 1000) {
+    const page = await findRows("device_settings", {}, { order: "device_id.asc", limit: 1000, offset });
+    all.push(...page);
+    if (page.length < 1000) return all;
+  }
+}
+
+/** Send the summary to everyone who wants it and had activity. */
+export async function sendDailySummaries() {
+  if (!config.telegram.botToken) return { sent: 0 };
+  const users = (await everyone()).filter((r) => r.device_id.startsWith("tg:") && prefsOf(r.settings).notify_daily);
+  let sent = 0;
+  for (let i = 0; i < users.length; i += 20) {
+    const results = await Promise.allSettled(
+      users.slice(i, i + 20).map(async (u) => {
+        const text = await dailySummary(u.device_id);
+        if (text) await sendMessage(u.device_id.slice(3), text, openApp());
+        return Boolean(text);
+      }),
+    );
+    sent += results.filter((r) => r.value).length;
+    if (i + 20 < users.length) await new Promise((r) => setTimeout(r, 1000));
+  }
+  return { sent, users: users.length };
+}
+
+/** Point the bot at this server and give it its commands and app button. Safe to repeat. */
+export async function setupBot() {
+  const { botToken, webhookSecret, webAppUrl } = config.telegram;
+  const missing = [!botToken && "BOT_TOKEN", !webhookSecret && "TELEGRAM_WEBHOOK_SECRET", !config.publicUrl && "PUBLIC_URL", !webAppUrl && "WEB_APP_URL"].filter(Boolean);
+  if (missing.length) return { ok: false, missing };
+  const webhook = `${config.publicUrl}/api/telegram/webhook`;
+  await callTelegram("setWebhook", { url: webhook, secret_token: webhookSecret, allowed_updates: ["message", "channel_post", "callback_query"] });
+  await callTelegram("setMyCommands", { commands: BOT_COMMANDS });
+  await callTelegram("setChatMenuButton", { menu_button: { type: "web_app", text: "Open app", web_app: { url: webAppUrl } } });
+  return { ok: true, webhook, app: webAppUrl };
+}
+
+const ALERTS = { signals: "notify_signals", trades: "notify_trades", whales: "notify_whales", daily: "notify_daily" };
+
+const COMMANDS = {
+  async start({ deviceId }) {
+    // Alerts go to people with a settings row, so the first /start creates one.
+    if (!(await getSettings(deviceId))) await putSettings(deviceId, {});
+    return { text: HELP, ...openApp() };
+  },
+  help: async () => ({ text: HELP, ...openApp() }),
+
+  wallet: async () => ({
+    text: `<b>Connect an account</b>
+
+<b>For on-chain coins:</b> a trading wallet. The app walks you through it:
+1. Create it (about a minute, no app to install)
+2. Send it a little USDC from Phantom, MetaMask or an exchange
+3. Give Beast Trader permission to swap, and nothing else
+
+<b>For exchange coins:</b> add an exchange key under Account. Create it with <b>spot trading only</b> and <b>withdrawals switched off</b>.
+
+Never send a key, password or recovery phrase in this chat. We will never ask for one.`,
+    ...openApp("Set up my wallet", "/account/wallet"),
+  }),
+  apikeys: (ctx) => COMMANDS.wallet(ctx),
+  settings: async (ctx) => ({ text: await COMMANDS.status(ctx), ...openApp("Open Settings", "/account") }),
+
+  daily: async ({ deviceId }) => (await dailySummary(deviceId)) ?? "No trades in the last 24 hours.",
+
+  async alerts({ arg, deviceId }) {
+    const [, name, value] = /^(\w+)\s+(on|off)$/i.exec(arg) ?? [];
+    const key = name && Object.hasOwn(ALERTS, name.toLowerCase()) ? ALERTS[name.toLowerCase()] : null;
+    const prefs = key ? (await savePrefs(deviceId, { [key]: /on/i.test(value) })).prefs : prefsOf(await getSettings(deviceId));
+    return `<b>Alerts</b>\n${Object.entries(ALERTS).map(([n, k]) => `• ${n}: ${prefs[k] ? "on" : "off"}`).join("\n")}\n\nChange one with, for example, /alerts whales off`;
+  },
+
+  async admin(ctx) {
+    if (!isAdmin(ctx.userId)) return "Only an admin can do that.";
+    return `${await COMMANDS.status(ctx)}\n\n/kill on halts trading for everyone. /kill off resumes it.`;
+  },
+
+  async analyze({ arg, deviceId }) {
+    if (!/^[A-Za-z0-9]{2,12}$/.test(arg)) return "Usage: /analyze SOL";
+    const snap = await marketSnapshot({ symbol: arg });
+    if (!snap) return "I couldn't find that coin.";
+    const { prediction: p } = await research({ ...snap, device_id: deviceId });
+    return `<b>${esc(snap.symbol)}</b> ${usd(snap.price_usd)}\n${esc(p.signal)} · ${Math.round(p.confidence * 100)}% confidence\n${esc(p.reason ?? p.rationale ?? "")}`;
+  },
+
+  async scan({ arg }) {
+    const chain = (arg || "solana").toLowerCase();
+    const rows = await chainMovers(chain, 8);
+    if (!rows.length) return `Nothing notable on ${esc(chain)} right now.`;
+    return `<b>Top movers: ${esc(chain)}</b>\n${rows.map((t) => `• <b>${esc(t.symbol)}</b> ${usd(t.price_usd)} (${Number(t.change_24h ?? 0).toFixed(1)}%)`).join("\n")}`;
+  },
+
+  async whales() {
+    const rows = await recentMovements({ limit: 10 });
+    return rows.length ? `<b>Latest big movements</b>\n${rows.map(flowLine).join("\n")}` : "No large movements recorded yet.";
+  },
+
+  async signals({ deviceId }) {
+    const rows = await findRows("ai_signals", { device_id: deviceId, kind: "trade" }, { limit: 8 });
+    if (!rows.length) return "No signals yet. Paste one, or follow a channel with /addsource.";
+    return `<b>Recent signals</b>\n${rows.map((r) => `• ${esc(r.side ?? "?").toUpperCase()} <b>${esc(r.symbol ?? "?")}</b> ${Math.round(r.confidence * 100)}% – ${esc(r.status)}`).join("\n")}`;
+  },
+
+  async sources({ deviceId }) {
+    const rows = await findRows("signal_sources", { device_id: deviceId });
+    if (!rows.length) return "You follow no sources yet. Try /addsource @channel";
+    return `<b>Your sources</b>\n${rows.map((s) => `• ${esc(s.source_name)} – ${s.winning_signals}/${s.settled_signals} won${s.last_error ? ` ⚠️ ${esc(s.last_error)}` : ""}`).join("\n")}`;
+  },
+
+  async addsource({ arg, deviceId }) {
+    try {
+      const type = arg.startsWith("https://") && !/^https:\/\/t\.me\//.test(arg) ? "website" : "channel";
+      const { ref, name } = await resolveSource(type, arg);
+      const [row] = await insertNew("signal_sources", [newSource(deviceId, type, ref, name)], ["device_id", "source_type", "source_ref"]);
+      return row ? `Following ${esc(name)}. New posts are read every couple of minutes.` : `You already follow ${esc(name)}.`;
+    } catch (err) {
+      return esc(err.message);
+    }
+  },
+
+  async removesource({ arg, deviceId }) {
+    const ref = arg.replace(/^@/, "").toLowerCase();
+    if (ref) await deleteRow("signal_sources", deviceId, { source_ref: ref });
+    return ref ? `No longer following ${esc(arg)}.` : "Usage: /removesource @channel";
+  },
+
+  async auto({ arg, deviceId }) {
+    if (!/^(on|off)$/i.test(arg)) return "Usage: /auto on or /auto off";
+    const { prefs } = await savePrefs(deviceId, { auto_trade: /on/i.test(arg) });
+    return prefs.auto_trade ? `Automatic trading is on for signals scoring ${Math.round(prefs.min_confidence * 100)}% or more, up to ${usd(prefs.max_position_usd)} each.` : "Automatic trading is off.";
+  },
+
+  async mode({ arg, deviceId }) {
+    const settings = (await getSettings(deviceId)) ?? {};
+    const want = arg.toLowerCase();
+    if (want === "paper" || want === "practice") {
+      await editSettings(deviceId, (s) => ({ ...s, trading_mode: "paper" }));
+      return "Practice mode is on. No real orders will be sent.";
+    }
+    if (want.startsWith("live")) {
+      // Real money needs the same explicit second step here as in the web app.
+      if (want !== "live confirm") return "Live mode places real orders with real money. To continue, send: /mode live confirm";
+      const r = await setTradingMode(deviceId, "live");
+      if (!r.ok) return `Not ready for live trading:\n${(r.readiness?.failures ?? []).map((f) => `• ${esc(f.detail)}`).join("\n")}`;
+      await editSettings(deviceId, (s) => ({ ...s, trading_mode: "live" }));
+      return "Live mode is on. Real orders can now be placed.";
+    }
+    return `You are in <b>${settings.trading_mode === "live" ? "LIVE" : "practice"}</b> mode. Change it with /mode paper or /mode live.`;
+  },
+
+  async status({ deviceId }) {
+    const [safety, settings] = await Promise.all([syncSafety(), getSettings(deviceId)]);
+    const p = prefsOf(settings);
+    return `Trading: ${safety.halted ? `⛔ halted (${esc(safety.reason)})` : "✅ allowed"}\nMode: ${settings?.trading_mode === "live" ? "LIVE" : "practice"}\nAutomatic: ${p.auto_trade ? "on" : "off"} (min ${Math.round(p.min_confidence * 100)}%, max ${usd(p.max_position_usd)})`;
+  },
+
+  async kill({ arg, userId }) {
+    if (!isAdmin(userId)) return "Only an admin can do that.";
+    if (!/^(on|off)$/i.test(arg)) return "Usage: /kill on (halt all trading) or /kill off (resume)";
+    const halt = /on/i.test(arg);
+    await setKillSwitch(halt, `tg:${userId}`);
+    return halt ? "⛔ All trading is halted for everyone." : "✅ Trading has resumed.";
+  },
+};
+
+export const BOT_COMMANDS = [
+  ["analyze", "What the model thinks of a coin"], ["scan", "Top movers on a chain"], ["whales", "Latest big movements"],
+  ["signals", "Recent signals"], ["sources", "Channels you follow"], ["addsource", "Follow a public channel"],
+  ["auto", "Automatic trading on or off"], ["mode", "Practice or live"], ["status", "Safety and settings"],
+  ["wallet", "Connect an exchange or wallet"], ["daily", "Your last 24 hours"], ["alerts", "Choose your alerts"], ["help", "Open the app and see all commands"],
+].map(([command, description]) => ({ command, description }));
+
+export function newSource(deviceId, type, ref, name) {
+  return { device_id: deviceId, source_type: type, source_ref: ref, source_name: name, is_active: true, settled_signals: 0, winning_signals: 0, total_pnl_pct: 0 };
+}
+
+const reply = (chatId, text, extra = {}) => ({ method: "sendMessage", chat_id: chatId, text: text.slice(0, 4000), parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...extra });
+
+/**
+ * Handle one update. Returns a Bot API call to send as the webhook response,
+ * which saves a round trip, or null.
+ */
+export async function handleUpdate(update) {
+  const post = update.channel_post;
+  if (post) return fanOut("channel", [post.chat.username?.toLowerCase(), String(post.chat.id)], post);
+
+  const cb = update.callback_query;
+  if (cb) {
+    const [, action, id] = /^([xi]):([0-9a-f-]{36})$/.exec(cb.data ?? "") ?? [];
+    const deviceId = telegramIdentity(cb.from.id);
+    callTelegram("answerCallbackQuery", { callback_query_id: cb.id }).catch(() => {});
+    if (!action) return null;
+    if (action === "i") {
+      const [hit] = await updateWhere("ai_signals", { id, device_id: deviceId, status: "new" }, { status: "ignored", status_reason: "ignored by you" });
+      return reply(cb.from.id, hit ? "Ignored." : "That signal has already been handled.");
+    }
+    const [signal] = await findRows("ai_signals", { id, device_id: deviceId }, { limit: 1 });
+    if (!signal) return reply(cb.from.id, "I can't find that signal.");
+    const { text, ...extra } = signalMessage(await executeSignal(deviceId, signal, { confirmed: true }));
+    return reply(cb.from.id, text, extra);
+  }
+
+  const msg = update.message;
+  const text = msg?.text ?? msg?.caption;
+  if (!text || !msg.from || msg.from.is_bot) return null;
+  // In a group the bot only listens. Settings are personal, so commands are private.
+  if (msg.chat.type !== "private") return fanOut("group", [String(msg.chat.id)], msg);
+
+  const deviceId = telegramIdentity(msg.from.id);
+  const cmd = /^\/([a-z]+)(?:@\w+)?(?:\s+([\s\S]*))?$/i.exec(text);
+  if (cmd) {
+    const run = Object.hasOwn(COMMANDS, cmd[1].toLowerCase()) ? COMMANDS[cmd[1].toLowerCase()] : null;
+    const out = run ? await run({ arg: (cmd[2] ?? "").trim(), deviceId, userId: msg.from.id }) : "I don't know that command. Try /help";
+    const { text: body, ...extra } = typeof out === "string" ? { text: out } : out;
+    return reply(msg.chat.id, body, extra);
+  }
+  // Pasted text is shown back for a decision, even when automatic trading is on.
+  const result = await ingest({ deviceId, text, sourceType: "telegram", dedupeKey: `msg:${msg.chat.id}:${msg.message_id}`, postedAt: (msg.forward_origin?.date ?? msg.date) * 1000, autoExecute: false });
+  if (result.duplicate) return null;
+  const { text: out, ...extra } = signalMessage(result);
+  return reply(msg.chat.id, out, extra);
+}
+
+/** Deliver one channel or group post to everyone following it. */
+async function fanOut(type, refs, msg) {
+  const text = msg.text ?? msg.caption;
+  if (!text) return null;
+  const subs = (await Promise.all(refs.filter(Boolean).map((source_ref) => findRows("signal_sources", { source_type: type, source_ref, is_active: true }, { limit: 500 })))).flat();
+  const username = msg.chat.username?.toLowerCase();
+  // Same key the poller uses, so a post seen both ways counts once.
+  const dedupeKey = type === "channel" && username ? `channel:${msg.chat.username}/${msg.message_id}` : `${type}:${msg.chat.id}/${msg.message_id}`;
+  await Promise.all(
+    subs.map(async (source) => {
+      const r = await ingest({ deviceId: source.device_id, text, sourceType: type, source, dedupeKey, postedAt: msg.date * 1000 });
+      await notifySignal(source.device_id, r).catch((e) => console.warn("[telegram] notify failed:", e.message));
+    }),
+  );
+  return null;
+}

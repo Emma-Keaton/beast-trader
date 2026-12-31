@@ -1,6 +1,5 @@
-import { useNavigate } from "react-router-dom";
 import { api, type Token } from "../lib/api";
-import { fmtCompact, fmtUsd } from "../lib/format";
+import { useCurrency } from "../lib/CurrencyContext";
 import { useToast } from "./Toast";
 import { Card, ChainBadge, CoinLogo, DeltaPill, StarButton } from "./ui";
 
@@ -15,18 +14,11 @@ export function TokenCard({
   onStar: (t: Token, starred: boolean) => void;
 }) {
   const toast = useToast();
-  const nav = useNavigate();
+  const { fmt, fmtCompact } = useCurrency();
 
   return (
-    <Card
-      className="card-hover cursor-pointer p-4"
-    >
-      <div
-        onClick={() => nav(`/watchlist?focus=${token.symbol}`)}
-        role="button"
-        tabIndex={0}
-        onKeyDown={(e) => e.key === "Enter" && nav(`/watchlist?focus=${token.symbol}`)}
-      >
+    <Card className="p-4">
+      <div>
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <CoinLogo symbol={token.symbol} chain={token.chain} icon={token.icon} />
@@ -64,14 +56,14 @@ export function TokenCard({
           />
         </div>
         <p className="tnum mt-3 font-mono text-lg font-semibold">
-          ${fmtUsd(token.price_usd)}
+          {fmt(token.price_usd)}
         </p>
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           <DeltaPill value={token.change_24h} />
           <ChainBadge chain={token.chain} source={token.source} />
           {token.liquidity_usd != null && (
             <span className="chip bg-slate-500/10 text-slate-500 dark:text-slate-400">
-              {fmtCompact(token.liquidity_usd)} available
+              {fmtCompact(token.liquidity_usd)} to trade with
             </span>
           )}
         </div>

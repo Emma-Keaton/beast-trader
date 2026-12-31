@@ -1,44 +1,29 @@
 /**
- * The auto-executor.
+ * The auto-executor: copies the strategy lab's picks into each user's account.
  *
- * Watches each chain's top performers, and acts when a candidate clears that
- * chain's thresholds. Three properties make this safe to run unattended:
- *
- *  1. **It cannot place a live order by itself.** Everything operates in paper
- *     mode unless the device has independently passed the live-readiness gate
- *     *and* the per-order trade gate. No confidence score unlocks a shortcut.
- *  2. **Every decision is recorded, including refusals.** An executor you cannot
- *     audit is one you cannot trust. Each candidate produces a record of what
- *     was considered and why, so a quiet week is distinguishable from a broken
- *     one.
- *  3. **Venue risk is checked before model confidence** — see `screenCandidate`
- *     in `ml/chains.js` for why that ordering matters.
- *
- * Note on the path this replaces: `maybeAutoTrade` in `executor.js` called
- * `executeOrder` directly, bypassing the trade gate. It checked model promotion
- * and a confidence threshold, but not the circuit breaker, the per-order cap,
- * exposure, or the daily loss limit. That was the weakest link in the safety
- * chain; this module goes through `checkPrerequisites` like every other path.
+ *  1. It cannot place a live order by itself. Everything is practice unless the
+ *     user went live, and then every order passes the trade gate, which only
+ *     lets a proven strategy through.
+ *  2. Every decision is recorded, refusals included, so a quiet week can be told
+ *     apart from a broken one.
  */
 
-import { allMovers } from "./data.js";
+import { config } from "../config.js";
+import { tradingPair } from "./exchange.js";
 import { marketSnapshot } from "./snapshot.js";
-import { predict, predictBest } from "./predict.js";
-import { research } from "./research.js";
-import { AUTO_CHAINS, chainBreaker, profileFor, screenCandidate, allChainStatus } from "../ml/chains.js";
+import { chainBreaker, profileFor, allChainStatus } from "../ml/chains.js";
+import { costOf } from "../ml/lab/record.js";
+import { STRATEGIES } from "../ml/lab/strategies.js";
+import { riskProfile } from "../ml/riskprofile.js";
+import { sizeFor } from "./evidence.js";
+import { followed, freshPicks } from "./lab.js";
 import { checkPrerequisites, liveReadiness } from "./gate.js";
 import { planOrder, executeOrder } from "./executor.js";
-import { getSettings, insertRow } from "../store.js";
-import { buildProposal, shouldPropose } from "./assisted.js";
+import { alertOrder, alertProposal } from "./tradealerts.js";
+import { findRows, getSettings, insertRow } from "../store.js";
+import { PROPOSAL_STATUS, buildProposal, isLive } from "./assisted.js";
+import { skipReason } from "./onchain/trade.js";
 import { capabilities } from "./capabilities.js";
-import { forecastVolatility } from "../ml/forecast.js";
-import { resolveHorizonDays } from "../ml/paper.js";
-
-/** How many top performers to consider per chain. */
-const CANDIDATES_PER_CHAIN = 8;
-
-/** Minimum liquidity before a token is even looked at, to save API quota. */
-const MIN_SCAN_LIQUIDITY_USD = 25_000;
 
 /**
  * A record of one executor decision.
@@ -70,237 +55,118 @@ export function logDecision(entry) {
 }
 
 /**
- * Consider one candidate and decide what to do.
+ * Turn one of the lab's fresh picks into this user's own trade.
  *
- * Exported separately from the loop so it can be tested directly, and so a
- * future "run this check" button reuses exactly this logic rather than
- * re-implementing it and drifting.
+ * Exported separately from the sweep so it can be tested directly.
  *
- * @returns `{ action, reasons }` — never throws, never places an order directly
+ * @returns `{ action, reasons }`. Never throws for an ordinary refusal.
  */
-export async function considerCandidate({ deviceId, symbol, chain, settings }) {
+export async function considerPick({ deviceId, pick, settings, snapshotFn = marketSnapshot }) {
+  const { symbol, chain } = pick;
   const profile = profileFor(chain);
   const breaker = chainBreaker(chain);
+  if (!breaker.canTrade()) return { action: "skipped", reasons: [`${profile.label} is halted: ${breaker.reason}`] };
 
-  // The chain's own breaker goes first. A halted chain must not even fetch
-  // market data — that is wasted API quota on a venue we decided to avoid.
-  if (!breaker.canTrade()) {
-    return { action: "skipped", reasons: [`${profile.label} is halted: ${breaker.reason}`] };
-  }
-
-  let snapshot;
-  try {
-    snapshot = await marketSnapshot({ symbol, chain: chain === "cex" ? undefined : chain });
-  } catch (err) {
-    return { action: "skipped", reasons: [`could not read ${symbol}: ${err.message}`] };
-  }
-  if (!snapshot?.price_usd) return { action: "skipped", reasons: [`no price for ${symbol}`] };
-
-  // Cheap pre-filter before spending a research call on a token too thin to
-  // trade regardless of how good the signal looks.
-  if (chain !== "cex" && Number(snapshot.liquidity_usd ?? 0) < MIN_SCAN_LIQUIDITY_USD) {
-    return {
-      action: "skipped",
-      reasons: [`$${Math.round(Number(snapshot.liquidity_usd ?? 0)).toLocaleString()} liquidity is too thin to even evaluate`],
-    };
-  }
-
-  const note = await research(snapshot).catch(() => null);
-  const prediction = note?.prediction ?? (await predictBest(snapshot)) ?? predict(snapshot);
-  if (!prediction) return { action: "skipped", reasons: ["no prediction available"] };
-
-  const screen = screenCandidate({ chain, snapshot, prediction, profile });
-  if (!screen.ok) {
-    // Missing the confidence bar is the common, healthy case — not an error.
-    // Logged as a skip so the record shows the executor ran and passed.
-    return {
-      action: "skipped",
-      reasons: screen.reasons,
-      confidence: prediction.confidence,
-      probability: prediction.probability,
-      liquidity_usd: snapshot.liquidity_usd,
-    };
-  }
-
-
-  // Past this point the candidate is genuinely tradable on venue grounds. The
-  // remaining decision belongs to the trade gate, not to this module.
   const mode = settings?.trading_mode === "live" ? "live" : "paper";
-  const plan = planOrder(snapshot, prediction, {
-    ...settings,
-    trading_mode: mode,
-    // The chain's own cap, never a global one: a Solana position must not be
-    // able to consume the CEX budget.
-    max_order_usd: profile.maxNotionalUsd,
-  });
-  if (!plan) return { action: "skipped", reasons: ["position too small to be worth the fee"] };
+  const mine = await findRows("orders", { device_id: deviceId, symbol, mode }, { limit: 50 });
+  if (mine.some((o) => o.lab_trade_id === pick.id)) return { action: "skipped", reasons: ["already copied"], quiet: true };
+  if (mine.some((o) => o.side === "BUY" && o.chain === orderChain(pick) && /^(filled_|submitted|submitting|closing)/.test(o.status))) {
+    return { action: "skipped", reasons: ["you already hold this coin"], quiet: true };
+  }
+
+  const snapshot = await snapshotFn({ symbol, ...(chain === "cex" ? {} : { chain, address: pick.token_mint }) }).catch(() => null);
+  const price = Number(snapshot?.price_usd);
+  if (!(price > 0)) return { action: "skipped", reasons: [`no price for ${symbol}`] };
+  if (Math.abs(price / Number(pick.entry_price) - 1) > (chain === "cex" ? 0.01 : 0.03)) return { action: "skipped", reasons: ["the price already moved away"] };
+  // Liquidity can leave between the pick and now, so it is checked again.
+  if (profile.kind === "dex" && !(Number(snapshot.liquidity_usd) >= profile.minLiquidityUsd)) return { action: "skipped", reasons: ["too little money in the pool to sell again safely"] };
+
+  const strategy = STRATEGIES[pick.strategy];
+  const risk = riskProfile(Number.isFinite(settings?.risk_level) ? settings.risk_level : 50);
+  const budget = Math.min(profile.maxNotionalUsd, risk.maxOrderUsd, settings?.max_order_usd ?? Infinity);
+  const plan = planOrder(
+    snapshot,
+    {
+      signal: "LONG",
+      confidence: pick.probability,
+      stop_price: Number(pick.stop_loss),
+      target_price: Number(pick.take_profit),
+      reason: [`${strategy.name}: ${strategy.plain}`, ...(pick.evidence?.lines ?? [])].join(" "),
+      model: pick.strategy,
+      basis: "strategy",
+    },
+    { ...settings, trading_mode: mode, max_order_usd: budget * sizeFor(pick.evidence ?? { flow: 0 }) },
+  );
+  if (!plan || plan.notional_usd < 5) return { action: "skipped", reasons: ["position too small to be worth the fee"] };
+  Object.assign(plan, { strategy: pick.strategy, lab_trade_id: pick.id, probability: pick.probability, features: pick.features, due_at: pick.due_at });
+
+  // Practice obeys the same number of open trades live trading would.
+  const open = (await Promise.all(["filled_paper", "filled_live"].map((status) => findRows("orders", { device_id: deviceId, status, mode }, { limit: 100 })))).flat();
+  if (open.length >= risk.maxOpenPositions + (mode === "paper" ? PRACTICE_EXTRA_POSITIONS : 0)) return { action: "skipped", reasons: ["you already have as many open trades as your risk setting allows"] };
+
+  if (mode === "live") {
+    const waiting = await findRows("proposals", { device_id: deviceId, symbol: plan.symbol, status: PROPOSAL_STATUS.PENDING }, { limit: 20 });
+    const skip = waiting.some((p) => isLive(p) && p.chain === plan.chain) ? "this trade is already waiting for you" : await skipReason(deviceId, plan);
+    if (skip) return { action: "skipped", reasons: [skip], quiet: true };
+  }
 
   const gate = await checkPrerequisites({
     deviceId,
-    symbol: plan.symbol,
-    side: plan.side === "BUY" ? "buy" : "sell",
+    symbol: tradingPair(plan.symbol),
+    side: "buy",
     notionalUsd: plan.notional_usd,
     intent: mode,
-    exchangeId: settings?.exchange_id,
-    modelBasis: prediction.basis,
-    // The chain's breaker stands in for the global one: the global breaker
-    // covers app-wide concerns, this one covers this venue.
+    exchangeId: settings?.exchange_id ?? config.exchangeId,
+    modelBasis: "strategy",
+    strategy: pick.strategy,
+    venue: plan.venue,
+    chain: plan.chain,
     breakerOverride: breaker,
   });
-  if (!gate.allowed) {
-    return {
-      action: "refused",
-      reasons: gate.failures.map((f) => `${f.name}: ${f.detail}`),
-      confidence: prediction.confidence,
-      notional_usd: plan.notional_usd,
-    };
+  if (!gate.allowed) return { action: "refused", reasons: gate.failures.map((f) => f.detail), notional_usd: plan.notional_usd };
+
+  if (mode === "live" && capabilities(settings).isAssisted) {
+    const proposal = buildProposal({ ...plan, device_id: deviceId, amount: plan.qty }, {
+      probUp: pick.probability,
+      confidence: pick.probability,
+      model: strategy.name,
+      expectedMove: Number(pick.take_profit) / price - 1,
+      costBps: costOf(plan.venue) * 1e4,
+    });
+    await insertRow("proposals", proposal);
+    await alertProposal(deviceId, proposal);
+    return { action: "proposed", reasons: ["waiting for you to confirm it"], notional_usd: plan.notional_usd };
   }
 
-  if (plan.mode === "live" && capabilities(settings).isAssisted) {
-    /**
-     * How much this horizon is expected to move, as a decimal return.
-     *
-     * Taken from the ensemble's own volatility forecast when one exists, because
-     * that is the quantity the research found predictable (rank IC 0.187) and it
-     * is the honest denominator for "is this trade worth its fees". It is a
-     * volatility estimate, not a directional claim — which is exactly why it can
-     * be trusted to answer the cost question without any directional skill.
-     *
-     * Null when unavailable, and null is handled as "do not filter on it" rather
-     * than as zero. Treating a missing estimate as zero would mean "this move is
-     * worthless" and would suppress every trade on a chain with thin history.
-     */
-    let expectedMove = null;
-    try {
-      const closes = (snapshot?.history ?? []).map((b) => b?.c).filter((c) => Number.isFinite(c) && c > 0);
-      const vol = closes.length >= 30 ? forecastVolatility(closes, { horizon: resolveHorizonDays(prediction.basis) }) : null;
-      if (vol?.overHorizon > 0) expectedMove = vol.overHorizon;
-    } catch {
-      expectedMove = null;
-    }
-
-    /**
-     * Assisted mode: stage the decision, stop.
-     *
-     * The order is never placed here and no venue is contacted. `buildProposal`
-     * is pure, so this branch has no side effects beyond writing a row the user
-     * can read and then sign (or decline) from their wallet.
-     *
-     * `shouldPropose` is the important call. Without it the auto-trader would
-     * queue a proposal for every marginal signal, the user would learn to approve
-     * reflexively, and the mode's whole safety property would quietly evaporate.
-     * Proposing less is what keeps the prompts worth reading.
-     */
-    const proposal = buildProposal(
-      { ...plan, device_id: deviceId },
-      {
-        probUp: prediction.probability,
-        confidence: prediction.confidence,
-        model: prediction.basis,
-        expectedMove,
-      },
-    );
-    const verdict = shouldPropose(proposal, { gate, expectedMove, costBps: 34 });
-    if (!verdict.ok) {
-      // Not a failure: the app considered a trade and judged it not worth
-      // bothering anyone about. Recorded, because "we stayed quiet" is part of
-      // how a user judges whether the system is sane.
-      return {
-        action: "stayed_quiet",
-        reasons: [verdict.why],
-        confidence: prediction.confidence,
-      };
-    }
-    await insertRow("proposals", { device_id: deviceId, ...proposal });
-    return {
-      action: "proposed",
-      reasons: ["awaiting your signature in your wallet"],
-      proposal_id: proposal.id,
-      confidence: prediction.confidence,
-      notional_usd: plan.notional_usd,
-    };
-  }
-
-  // In live mode the order goes to the exchange; in paper mode it is booked
-  // locally. `executeOrder` parks anything it cannot send, so a failed live
-  // order degrades to a record rather than a silent loss.
   const order = await executeOrder(deviceId, plan);
-  return {
-    action: "traded",
-    order,
-    side: plan.side,
-    confidence: prediction.confidence,
-    probability: prediction.probability,
-    notional_usd: plan.notional_usd,
-    liquidity_usd: snapshot.liquidity_usd,
-    mode,
-  };
+  await alertOrder(deviceId, order);
+  const placed = /^(filled|submitted)/.test(order.status);
+  return { action: placed ? "traded" : "refused", reasons: placed ? [] : [order.note], order, side: plan.side, notional_usd: plan.notional_usd, liquidity_usd: snapshot.liquidity_usd, mode };
 }
 
-/**
- * One pass over every enabled chain: find top performers, consider each.
- *
- * Chains are processed in priority order (majors first) and each one's
- * candidates are considered sequentially, so a slow or failing venue cannot
- * starve the others.
- *
- * @returns a per-chain summary for the dashboard
- */
-export async function runAutoExecutor(deviceId, opts = {}) {
+/** Practice can hold a few more trades at once, so it gathers evidence sooner. */
+const PRACTICE_EXTRA_POSITIONS = 5;
+const orderChain = (pick) => (pick.chain === "cex" ? "binance" : pick.chain);
+
+/** Copy the lab's fresh picks into one user's account, on paper or live. */
+export async function runAutoExecutor(deviceId, { picks } = {}) {
   const settings = (await getSettings(deviceId).catch(() => null)) ?? {};
-  if (settings.autopilot === false) {
-    return { ran: false, reason: "autopilot is switched off in Settings" };
-  }
-
-  const chains = opts.chains ?? AUTO_CHAINS;
-  const results = [];
-
-  for (const chain of chains) {
-    const profile = profileFor(chain);
-    const breaker = chainBreaker(chain);
-    if (!breaker.canTrade()) {
-      results.push({ chain, label: profile.label, halted: true, reason: breaker.reason, traded: 0, skipped: 0, refused: 0 });
-      continue;
-    }
-
-    let movers = [];
+  if (settings.autopilot === false) return { ran: false, reason: "autopilot is switched off", traded: 0 };
+  const allowed = new Set((await followed(settings)).map((s) => s.id));
+  const mine = (picks ?? (await freshPicks())).filter((p) => allowed.has(p.strategy));
+  const decisions = [];
+  for (const pick of mine) {
+    let d;
     try {
-      movers = await allMovers({ limit: CANDIDATES_PER_CHAIN, chain: chain === "cex" ? undefined : chain });
+      d = await considerPick({ deviceId, pick, settings });
     } catch (err) {
-      results.push({ chain, label: profile.label, error: err.message, traded: 0, skipped: 0, refused: 0 });
-      continue;
+      // One bad pick must never stop the rest.
+      d = { action: "skipped", reasons: [`error: ${err.message}`] };
     }
-
-    const summary = { chain, label: profile.label, considered: movers.length, traded: 0, skipped: 0, refused: 0, decisions: [] };
-    for (const m of movers.slice(0, CANDIDATES_PER_CHAIN)) {
-      const symbol = m.symbol ?? m.id;
-      if (!symbol) continue;
-      let decision;
-      try {
-        decision = await considerCandidate({ deviceId, symbol, chain, settings });
-      } catch (err) {
-        // One bad candidate must never abort the sweep — the remaining chains
-        // still need to run.
-        decision = { action: "skipped", reasons: [`error: ${err.message}`] };
-      }
-      summary[decision.action === "traded" ? "traded" : decision.action === "refused" ? "refused" : "skipped"]++;
-      summary.decisions.push({ symbol, action: decision.action, reasons: decision.reasons });
-      // Every decision is persisted, refusals included.
-      await logDecision({ deviceId, symbol, chain, ...decision });
-    }
-    results.push(summary);
+    decisions.push({ symbol: pick.symbol, action: d.action, reasons: d.reasons });
+    if (!d.quiet) await logDecision({ deviceId, symbol: pick.symbol, chain: pick.chain, confidence: pick.probability, ...d });
   }
-
-  const traded = results.reduce((s, r) => s + (r.traded ?? 0), 0);
-  return {
-    ran: true,
-    at: new Date().toISOString(),
-    traded,
-    chains: results,
-    // A run that considered candidates and took none is the expected steady
-    // state. A run that considered none at all is a fault worth surfacing.
-    note: traded === 0 ? "no candidate cleared its chain's thresholds this pass" : `${traded} order(s) placed`,
-  };
+  return { ran: true, at: new Date().toISOString(), considered: mine.length, traded: decisions.filter((d) => d.action === "traded").length, decisions };
 }
 
 /** Live-trading readiness, for the mode-switch confirmation dialog. */

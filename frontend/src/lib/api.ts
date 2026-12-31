@@ -3,39 +3,71 @@ import { getOrCreateDeviceId } from "./device";
 const API_URL = (import.meta.env.VITE_API_URL as string | undefined) || "";
 const TOKEN_KEY = "beast_jwt";
 
+/**
+ * Signed launch data, present only when opened as a Telegram Mini App. Telegram
+ * puts it in the URL fragment, so it is read before the router can drop it. The
+ * server verifies the signature; nothing here is trusted as identity.
+ */
+const freshLaunch = new URLSearchParams(window.location.hash.slice(1)).get("tgWebAppData");
+const savedLaunch = sessionStorage.getItem("beast_tg_launch");
+const telegramLaunch = freshLaunch || savedLaunch;
+if (freshLaunch && freshLaunch !== savedLaunch) {
+  sessionStorage.setItem("beast_tg_launch", freshLaunch);
+  // Another Telegram account may have used this tab. Its session must not carry over.
+  sessionStorage.removeItem(TOKEN_KEY);
+}
+export const inTelegram = Boolean(telegramLaunch);
+
+/** Telegram sessions live per tab, so they never mix with a browser identity. */
+const tokenStore = telegramLaunch ? sessionStorage : localStorage;
+
 function token(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
+  return tokenStore.getItem(TOKEN_KEY);
 }
 
-/** Exchange the device id for a 30-day JWT (backend owns the secret). */
-async function ensureSession(): Promise<string | null> {
-  if (token()) return token();
+let pendingSession: Promise<string | null> | null = null;
+
+/** Get a 30-day session token (the backend owns the secret). Concurrent callers share one request. */
+function ensureSession(): Promise<string | null> {
+  const have = token();
+  if (have) return Promise.resolve(have);
+  pendingSession ??= openSession().finally(() => {
+    pendingSession = null;
+  });
+  return pendingSession;
+}
+
+async function openSession(): Promise<string | null> {
   try {
-    const res = await fetch(`${API_URL}/api/auth/session`, {
+    const res = await fetch(`${API_URL}/api/auth/${telegramLaunch ? "telegram" : "session"}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-Device-ID": getOrCreateDeviceId() },
-      body: JSON.stringify({ deviceId: getOrCreateDeviceId() }),
+      headers: { "Content-Type": "application/json", ...(telegramLaunch ? {} : { "X-Device-ID": getOrCreateDeviceId() }) },
+      body: JSON.stringify(telegramLaunch ? { initData: telegramLaunch } : { deviceId: getOrCreateDeviceId() }),
     });
     if (!res.ok) return null;
     const j = await res.json();
-    localStorage.setItem(TOKEN_KEY, j.token);
+    tokenStore.setItem(TOKEN_KEY, j.token);
     return j.token;
   } catch {
     return null;
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  await ensureSession();
+async function request<T>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
+  const session = await ensureSession();
   const res = await fetch(`${API_URL}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
-      "X-Device-ID": getOrCreateDeviceId(),
-      ...(token() ? { Authorization: `Bearer ${token()}` } : {}),
+      ...(session ? { Authorization: `Bearer ${session}` } : {}),
       ...(init.headers || {}),
     },
   });
+  // The session expired or the server's secret changed. Sign in again, once.
+  if (res.status === 401 && session && !retried) {
+    if (token() === session) tokenStore.removeItem(TOKEN_KEY);
+    return request<T>(path, init, true);
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: res.statusText }));
     throw new Error(body.error || `request failed: ${res.status}`);
@@ -43,9 +75,70 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+/** Trading levels read out of a message. Prices are null or empty when the message gave none. */
+export interface StructuredSignal {
+  kind: "trade" | "whale" | "news" | "none";
+  symbol: string | null;
+  side: "buy" | "sell" | null;
+  entry: number[];
+  stop_loss: number | null;
+  take_profits: number[];
+  clarity: number;
+  /** What the big money was doing when the message arrived. */
+  opinion?: { score: number; against: string | null; lines: string[] };
+}
+
+export interface AiSignal {
+  id: string;
+  kind: StructuredSignal["kind"];
+  symbol: string | null;
+  side: "buy" | "sell" | null;
+  confidence: number;
+  structured: StructuredSignal;
+  parser: string;
+  status: "new" | "executing" | "executed" | "proposed" | "blocked" | "ignored";
+  status_reason: string | null;
+  latency_ms: number | null;
+  created_at: string;
+}
+
+export interface MoneyMovement {
+  id: string;
+  kind: "cex_trade" | "cex_spike" | "dex_spike" | "whale_transfer" | "open_bets";
+  symbol: string;
+  chain: string;
+  side: string;
+  amount_usd: number;
+  from_address: string | null;
+  to_address: string | null;
+  source: string;
+  detail: Record<string, unknown> | null;
+  ts: string;
+}
+
+export interface SignalSource {
+  id: string;
+  source_type: "channel" | "group" | "website";
+  source_name: string;
+  is_active: boolean;
+  settled_signals: number;
+  winning_signals: number;
+  last_error: string | null;
+}
+
+export interface SignalPrefs {
+  auto_trade: boolean;
+  min_confidence: number;
+  max_position_usd: number;
+  notify_signals: boolean;
+  notify_whales: boolean;
+  notify_trades: boolean;
+  notify_daily: boolean;
+}
+
 // ── API surface used by pages ─────────────────────────────
 /**
- * A trade the app wants to make, waiting on the user's wallet signature.
+ * A trade the app wants to make, waiting for the user to confirm it.
  *
  * `rationale` is deliberately a nested object rather than loose fields: the UI has
  * to show the whole case for the trade together — what the model believes, how
@@ -60,10 +153,10 @@ export type Proposal = {
   notional_usd: number | null;
   limit_price: number | null;
   venue: string | null;
-  /** Mint address. Required to route a swap; a ticker alone is ambiguous. */
+  /** The coin's contract address, for on-chain trades. A ticker alone is ambiguous. */
   token_mint: string | null;
   chain: string | null;
-  status: "pending_signature" | "executed" | "declined" | "failed" | "expired";
+  status: "pending_signature" | "confirming" | "executed" | "declined" | "failed" | "expired";
   created_at: string;
   expires_at: string;
   decided_at: string | null;
@@ -95,24 +188,77 @@ export type RiskProfile = {
   requiresProfitEvidence: boolean;
 };
 
-export type RiskResult = { profile: RiskProfile; settings: DeviceSettings; description: string };
+export type RiskResult = { profile: RiskProfile; settings: DeviceSettings; description: string; chosen?: boolean };
 /** How much authority the app has to move money without asking. */
 
 
-/** The three orthogonal trading axes, resolved. */
+/** What the app may do, resolved by the server. */
 export type Capabilities = {
   trading_mode: "paper" | "live";
   trade_authority: "auto" | "approve";
-  custody: "cex_key" | "wallet";
   isPaper: boolean;
   isAutonomous: boolean;
   isAssisted: boolean;
-  /** The only combination that can place an unattended order today. */
-  canSignServerSide: boolean;
   description: string;
-  options: { trading_modes: string[]; authorities: string[]; custodies: string[] };
+  options: { trading_modes: string[]; authorities: string[] };
 };
+/** Which introductions this user has finished. */
+export type Progress = { welcome: boolean; tour: boolean; setup: boolean };
+
+export type Results = { trades: number; win_rate: number | null; average: number | null; total: number; days?: number };
+
+/** One of the AI's strategies and how it is doing. `average` and `total` are fractions: 0.02 is 2%. */
+export interface Strategy {
+  id: string;
+  name: string;
+  plain: string;
+  level: "preparing" | "weak" | "learning" | "promising" | "proven";
+  /** What it still has to show before it may use real money. */
+  missing: string[];
+  practice?: Results;
+  /** Results on past prices it was not trained on. */
+  held_out?: Results;
+  needed_trades?: number;
+  practice_only?: boolean;
+  open: number;
+  /** A newer version is being tried beside this one. */
+  trial?: boolean;
+  on: boolean;
+}
+
+export interface LabTrade {
+  id: string;
+  strategy: string;
+  symbol: string;
+  chain: string;
+  entry_price: number;
+  stop_loss: number | null;
+  take_profit: number | null;
+  status: "open" | "settled";
+  return_pct: number | null;
+  exit_reason: string | null;
+  opened_at: string;
+}
+
+export interface StrategyReport {
+  strategies: Strategy[];
+  trades: LabTrade[];
+  last_learned: string | null;
+  /** What practice has taught the AI about each market source. Above 1 counts for more. */
+  sources?: { weights: Record<string, number>; cases: Record<string, number>; ignore: Record<string, boolean> };
+  autopilot: boolean;
+  /** This user's own practice trades, chosen by the AI. */
+  practice: Results & { proven: boolean; missing: string[]; profit_usd: number; days: number; open: number; needed: { minTrades: number; minDays: number } };
+}
+
 export const api = {
+  marketSources: () => request<{ id: string; name: string; ok: boolean; last: string | null }[]>("/api/market-sources"),
+  progress: () => request<Progress>("/api/progress"),
+  saveProgress: (p: Partial<Progress>) => request<Progress>("/api/progress", { method: "PUT", body: JSON.stringify(p) }),
+  strategies: () => request<StrategyReport>("/api/strategies"),
+  setStrategy: (id: string, on: boolean) => request<{ id: string; on: boolean }>(`/api/strategies/${id}`, { method: "PUT", body: JSON.stringify({ on }) }),
+  closeTrade: (id: string) => request<Order>(`/api/trades/${encodeURIComponent(id)}/close`, { method: "POST" }),
+  disconnectExchange: (id: string) => request<{ settings: DeviceSettings; open_positions: number }>(`/api/exchanges/${encodeURIComponent(id)}`, { method: "DELETE" }),
   trending: () => request<Token[]>("/api/markets/trending"),
   movers: () => request<Token[]>("/api/markets/movers?limit=12"),
   chains: () => request<ChainVolume[]>("/api/markets/chains"),
@@ -128,10 +274,10 @@ export const api = {
     request<ResearchNote>("/api/research", { method: "POST", body: JSON.stringify({ symbol, chain }) }),
   signals: () => request<SignalLog[]>("/api/signals"),
   trades: () => request<Order[]>("/api/trades"),
-  execute: (symbol: string, signal: string, chain?: string) =>
-    request<Order>("/api/trades/execute", { method: "POST", body: JSON.stringify({ symbol, signal, chain }) }),
+  execute: (symbol: string, signal: string, chain?: string, address?: string | null) =>
+    request<Order>("/api/trades/execute", { method: "POST", body: JSON.stringify({ symbol, signal, chain, address }) }),
   settings: () => request<DeviceSettings>("/api/settings"),
-  saveSettings: (s: Partial<DeviceSettings>) =>
+  saveSettings: (s: Partial<Omit<DeviceSettings, "exchanges">> & { exchanges?: Record<string, { apiKey?: string; apiSecret?: string; passphrase?: string }> }) =>
     request<DeviceSettings>("/api/settings", { method: "PUT", body: JSON.stringify(s) }),
   /**
    * Switch paper <-> live.
@@ -168,24 +314,12 @@ export const api = {
    * What the app is currently allowed to do, resolved server-side.
    *
    * The UI renders this description verbatim rather than deriving one from the
-   * three settings itself — a client-side reimplementation is exactly how a screen
+   * settings itself — a client-side reimplementation is exactly how a screen
    * ends up claiming "unattended" for a combination the server refuses.
    */
   capabilities: () =>
     request<Capabilities>("/api/capabilities"),
-  /**
-   * Ask the server for an unsigned swap transaction to hand to the user's wallet.
-   *
-   * The response is a base64 blob and nothing else. There is no field in it that
-   * could sign anything, which is why this route is safe to expose at all.
-   */
-  walletSwap: (body: { inputMint: string; outputMint: string; amount: number; slippageBps?: number }) =>
-    request<{
-      quote: { inAmount: number; outAmount: number; priceImpactBps: number; routeHops: number };
-      transaction: string;
-      lastValidBlockHeight: number | null;
-      requiresUserSignature: true;
-    }>("/api/wallet/swap", { method: "POST", body: JSON.stringify(body) }),
+  currentRisk: () => request<RiskResult>("/api/risk"),
   risk: (position: number) =>
     request<RiskResult>("/api/risk", { method: "PUT", body: JSON.stringify({ position }) }),
 
@@ -203,93 +337,38 @@ export const api = {
       default: string;
     }>("/api/exchanges"),
 
-  /** Trades waiting on a wallet signature. Live ones unless `all` is set. */
+  /** Trades waiting for a yes or no. Live ones unless `all` is set. */
   proposals: (all = false) => request<ProposalInbox>(`/api/proposals${all ? "?all=true" : ""}`),
   declineProposal: (id: string) =>
     request<{ ok: boolean }>(`/api/proposals/${encodeURIComponent(id)}/decline`, { method: "POST" }),
-  /** Records that the user signed in their wallet. Never carries key material. */
-  recordSigned: (id: string, body: { signature: string; venueOrderId?: string; failed?: boolean; note?: string }) =>
-    request<{ ok: boolean; status: string }>(`/api/proposals/${encodeURIComponent(id)}/signed`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  paper: () => request<PaperRecord>("/api/paper"),
-  improvement: () => request<ImprovementReport>("/api/improvement"),
-  runImprovement: () => request<ImprovementRun>("/api/improvement/run", { method: "POST" }),
+  confirmProposal: (id: string) =>
+    request<{ order: Order }>(`/api/proposals/${encodeURIComponent(id)}/confirm`, { method: "POST" }),
+  wallet: () => request<WalletView>("/api/wallet"),
+  walletBalances: (addresses: { solana?: string; evm?: string } = {}) =>
+    request<ChainBalance[]>("/api/wallet/balances", { method: "POST", body: JSON.stringify(addresses) }),
+  /** Checks a Solana address can receive a withdrawal, and gives the timestamp the transfer needs. */
+  solanaTransfer: (to: string) =>
+    request<{ blockhash: string; lastValidBlockHeight: number }>("/api/wallet/solana-transfer", { method: "POST", body: JSON.stringify({ to }) }),
+  connectWallet: (accessToken: string) =>
+    request<{ wallet: TradingWallet }>("/api/wallet/connect", { method: "POST", body: JSON.stringify({ accessToken }) }),
+  disconnectWallet: () => request<{ wallet: TradingWallet; open_positions: number }>("/api/wallet/disconnect", { method: "POST" }),
+  walletLimit: (daily_limit_usd: number) =>
+    request<{ wallet: TradingWallet }>("/api/wallet/limit", { method: "PUT", body: JSON.stringify({ daily_limit_usd }) }),
+  sellPosition: (id: string) => request<Order>(`/api/wallet/positions/${encodeURIComponent(id)}/sell`, { method: "POST" }),
+  aiSignals: () => request<AiSignal[]>("/api/ai-signals"),
+  readSignal: (text: string) => request<AiSignal>("/api/ai-signals", { method: "POST", body: JSON.stringify({ text }) }),
+  executeAiSignal: (id: string) =>
+    request<{ order?: Order; proposal?: Proposal }>(`/api/ai-signals/${encodeURIComponent(id)}/execute`, { method: "POST" }),
+  movements: (kind = "") => request<MoneyMovement[]>(`/api/money-movements${kind ? `?kind=${kind}` : ""}`),
+  signalSources: () => request<SignalSource[]>("/api/signal-sources"),
+  addSignalSource: (type: "channel" | "website", value: string) =>
+    request<SignalSource>("/api/signal-sources", { method: "POST", body: JSON.stringify({ type, value }) }),
+  toggleSignalSource: (id: string, is_active: boolean) =>
+    request<SignalSource>(`/api/signal-sources/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ is_active }) }),
+  removeSignalSource: (id: string) => request<{ ok: boolean }>(`/api/signal-sources/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  signalPrefs: () => request<SignalPrefs>("/api/user-preferences"),
+  saveSignalPrefs: (p: Partial<SignalPrefs>) => request<SignalPrefs>("/api/user-preferences", { method: "PUT", body: JSON.stringify(p) }),
 };
-
-/**
- * The state of the app's self-improvement loop.
- *
- * `challengers` is the live ranking of candidate models. A candidate appears
- * here whether it won or lost — the point is to show the work, not to hide it.
- */
-export interface ImprovementReport {
-  champion: { id: string | null; label: string; installedAt: string | null; provenance: string } | null;
-  challengers: Array<{
-    id: string;
-    label: string;
-    settled: number;
-    expectancy: number | null;
-    winRate: number | null;
-    totalReturn?: number;
-    eligible: boolean;
-    /** Full stability report from the drawdown gate. */
-    risk?: {
-      ok: boolean;
-      why: string;
-      stats: { trades: number; maxDrawdown: number; profitFactor: number; lossCadence: number } | null;
-    } | null;
-  }>;
-  /** The best challenger, with its loss profile flattened for display. */
-  bestChallenger?: {
-    label: string;
-    settled: number;
-    expectancy: number;
-    ageDays: number | null;
-    eligible: boolean;
-    maxDrawdown: number | null;
-    profitFactor: number | null;
-    riskOk: boolean | null;
-  } | null;
-    riskWhy: string | null;
-  rules: { minSettledCalls: number; minExpectancyEdge: number; maxChallengers: number; maxDrawdown?: number; minProfitFactor?: number; minLossCadence?: number; minTrackDays?: number };
-  lastCycle: {
-    at: string;
-    trained: { ran: boolean; reason?: string; challenger?: string; trained_on?: number; held_out?: number; expectancy?: number };
-    promoted: string | null;
-    promotionReason: string | null;
-  } | null;
-}
-
-export interface ImprovementRun {
-  promotion: { promote: boolean; reason: string };
-  trained: { ran: boolean; reason?: string; challenger?: string; trained_on?: number; expectancy?: number };
-  promoted?: string;
-}
-
-export interface PaperRecord {
-  model: {
-    trained: boolean;
-    promoted?: boolean;
-    verdict?: { promoted: boolean; reasons: string[]; headline: string } | null;
-    metrics?: {
-      accuracy: number;
-      brier: number;
-      winRate: number;
-      expectancy: number;
-      trades: number;
-      maxDrawdown: number;
-    } | null;
-  };
-  open: number;
-  settled: number;
-  winRate: number | null;
-  beatMarket: number | null;
-  totalReturn: number;
-  marketReturn: number;
-  avgReturn: number | null;
-}
 
 // ── shared types ───────────────────────────────────────────
 export interface Token {
@@ -354,12 +433,13 @@ export interface Prediction {
   confidence: number;
   target_price: number | null;
   horizon: string;
-  rationale: string;
+  reason?: string;
+  rationale?: string;
   model: string;
 }
 
 export interface ResearchNote {
-  token: { symbol: string; name: string; chain: string; source: string };
+  token: { symbol: string; name: string; chain: string; source: string; address?: string | null };
   market: { price_usd: number | null; change_24h: number | null; volume_h24: number | null; liquidity_usd: number | null };
   summary: string;
   prediction: Prediction;
@@ -388,7 +468,65 @@ export interface Order {
   venue?: string;
   chain?: string;
   rationale?: string;
+  note?: string | null;
+  stop_loss?: number | null;
+  take_profit?: number | null;
+  venue_order_id?: string | null;
+  exit_tx?: string | null;
+  pnl_usd?: number | null;
+  pnl_pct?: number | null;
+  exit_price?: number | null;
+  /** The AI strategy that chose it. Empty for tips and hand-placed trades. */
+  strategy?: string | null;
+  source_id?: string | null;
+  due_at?: string | null;
+  settled_at?: string | null;
   created_at: string;
+}
+
+/** A network the trading wallet can trade on. */
+export interface WalletChain {
+  key: string;
+  label: string;
+  kind: "solana" | "evm";
+  /** The network's number, on Ethereum-type networks. */
+  id: number | null;
+  /** The coin that pays network fees. */
+  native: string;
+  minNative: number;
+  usdc: string;
+  usdcDecimals: number;
+  /** Web address of a transaction, without its id. */
+  tx: string;
+}
+
+export interface TradingWallet {
+  connected: boolean;
+  solana: string | null;
+  evm: string | null;
+  daily_limit_usd: number;
+}
+
+export interface WalletView extends TradingWallet {
+  enabled: boolean;
+  appId: string;
+  signerId: string;
+  policies: { ethereum: string; solana: string };
+  chains: WalletChain[];
+  dailyLimit: { min: number; max: number; default: number };
+  /** Whether this server may place real on-chain orders at all. */
+  server_live: boolean;
+  mode: "paper" | "live";
+  authority: "auto" | "approve";
+  positions: Order[];
+}
+
+export interface ChainBalance {
+  chain: string;
+  /** Null when the network could not be read. */
+  usdc: number | null;
+  native: number | null;
+  ready: boolean;
 }
 
 export interface FxRates {
@@ -405,13 +543,10 @@ export interface DeviceSettings {
   trading_mode?: "paper" | "live";
   max_order_usd?: number;
   auto_trade_min_confidence?: number;
-  wallet_address?: string;
-  wallet_chain?: string;
   /** Display currency. Display only — never affects stored prices or sizing. */
   currency?: string;
   /** How much authority the app has. Defaults to paper when unset. */
   trade_authority?: "auto" | "approve";
-  custody?: "cex_key" | "wallet";
   /** Which venue live orders go to. Others may also be connected. */
   exchange_id?: string;
   /**

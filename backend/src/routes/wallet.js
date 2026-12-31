@@ -1,0 +1,89 @@
+/** The trading wallet: set-up, balances, limits and positions. */
+import { Router } from "express";
+import { config } from "../config.js";
+import { editSettings, findRows, getSettings } from "../store.js";
+import { rateLimit } from "../core/ratelimit.js";
+import { capabilities } from "../services/capabilities.js";
+import { liveTradingEnabled } from "../services/executor.js";
+import { syncSafety } from "../services/safety.js";
+import { DAILY_LIMIT, balances, connectWallet, publicWallet, walletConfig, walletEnabled } from "../services/onchain/wallet.js";
+import { isEvmAddress, isSolanaAddress } from "../services/onchain/chains.js";
+import { rpc } from "../services/onchain/net.js";
+import { closePosition, openPositions } from "../services/onchain/trade.js";
+
+const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+const perUser = (max) => rateLimit({ windowMs: 60_000, max, key: (req) => req.deviceId });
+
+const TOKEN_PROGRAMS = ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"];
+
+export const walletRouter = Router();
+
+walletRouter.get("/wallet", ah(async (req, res) => {
+  const settings = (await getSettings(req.deviceId)) ?? {};
+  const { connected, ...wallet } = publicWallet(settings);
+  res.json({
+    ...walletConfig(),
+    ...wallet,
+    connected,
+    server_live: liveTradingEnabled() && config.network === "mainnet",
+    mode: capabilities(settings).trading_mode,
+    authority: capabilities(settings).trade_authority,
+    positions: await openPositions(req.deviceId),
+  });
+}));
+
+/** A wallet can be funded before it is connected, so the page may name the addresses to look up. */
+walletRouter.post("/wallet/balances", perUser(12), ah(async (req, res) => {
+  const { solana, evm } = req.body ?? {};
+  const saved = publicWallet(await getSettings(req.deviceId));
+  res.json(await balances({ solana: isSolanaAddress(solana) ? solana : saved.solana, evm: isEvmAddress(evm) ? evm : saved.evm }));
+}));
+
+/** What a browser needs to build its own Solana withdrawal. The user signs it; this server cannot. */
+walletRouter.post("/wallet/solana-transfer", perUser(12), ah(async (req, res) => {
+  const to = req.body?.to;
+  if (!isSolanaAddress(to)) return res.status(400).json({ error: "That is not a valid Solana address." });
+  const [account, latest] = await Promise.all([
+    rpc("solana", "getAccountInfo", [to, { encoding: "base64", commitment: "confirmed" }]),
+    rpc("solana", "getLatestBlockhash", [{ commitment: "confirmed" }]),
+  ]).catch(() => []);
+  if (!latest?.value) return res.status(503).json({ error: "Solana could not be reached. Nothing was sent. Try again in a moment." });
+  // Money sent to a token account's own address, or to a program, cannot be recovered.
+  if (account?.value && (account.value.executable || TOKEN_PROGRAMS.includes(account.value.owner))) {
+    return res.status(400).json({ error: "That is not a wallet address. Copy the main receiving address instead." });
+  }
+  res.json(latest.value);
+}));
+
+walletRouter.post("/wallet/connect", perUser(10), ah(async (req, res) => {
+  if (!walletEnabled()) return res.status(503).json({ error: "Trading wallets are not switched on for this app yet." });
+  const token = req.body?.accessToken;
+  if (typeof token !== "string" || token.length > 4000) return res.status(400).json({ error: "Please sign in to your wallet first." });
+  const { status = 200, ...body } = await connectWallet(req.deviceId, token);
+  res.status(status).json(body);
+}));
+
+/** Always allowed. The app also removes the permission at Privy. */
+walletRouter.post("/wallet/disconnect", ah(async (req, res) => {
+  const rest = await editSettings(req.deviceId, ({ trading_wallet: _gone, ...s }) => s);
+  res.json({ wallet: publicWallet(rest), open_positions: (await openPositions(req.deviceId)).length });
+}));
+
+walletRouter.put("/wallet/limit", ah(async (req, res) => {
+  const usd = Number(req.body?.daily_limit_usd);
+  if (!(usd >= DAILY_LIMIT.min && usd <= DAILY_LIMIT.max)) return res.status(400).json({ error: `Choose a daily limit from $${DAILY_LIMIT.min} to $${DAILY_LIMIT.max}.` });
+  const settings = await editSettings(req.deviceId, (s) => ({ ...s, onchain_daily_usd: usd }));
+  res.json({ wallet: publicWallet(settings) });
+}));
+
+/** Sell one position now, at the user's request. */
+walletRouter.post("/wallet/positions/:id/sell", perUser(6), ah(async (req, res) => {
+  if (!liveTradingEnabled()) return res.status(409).json({ error: "Live trading is switched off on the server. You can still move your coins out from this page." });
+  const safety = await syncSafety();
+  if (!safety.ok || safety.halted) return res.status(409).json({ error: "Trading is paused for everyone right now. You can still move your coins out from this page." });
+  const [order] = await findRows("orders", { id: req.params.id, device_id: req.deviceId, mode: "live", venue: "dex" }, { limit: 1 });
+  if (!order) return res.status(404).json({ error: "That position was not found." });
+  const done = await closePosition(order, "you chose to sell");
+  if (!done) return res.status(409).json({ error: "This position is already being sold or is closed." });
+  res.json(done);
+}));

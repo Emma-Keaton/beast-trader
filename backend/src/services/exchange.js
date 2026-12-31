@@ -41,6 +41,34 @@ export const SUPPORTED_EXCHANGES = [
 
 let ccxtModule = null;
 
+/** Venue market definitions, reused so an order does not wait on a reload. */
+const marketsCache = new Map();
+const MARKETS_TTL_MS = 6 * 3600_000;
+
+async function withMarkets(ex, key) {
+  const held = marketsCache.get(key);
+  if (held && Date.now() - held.at < MARKETS_TTL_MS) {
+    ex.setMarkets(held.markets, held.currencies);
+    return;
+  }
+  await ex.loadMarkets();
+  marketsCache.set(key, { at: Date.now(), markets: ex.markets, currencies: ex.currencies });
+}
+
+/** Load the venue client ahead of the first order, so that order is not slow. */
+export async function warmExchange(exchangeId = config.exchangeId) {
+  const testnet = config.network === "testnet";
+  const ex = await getExchange(exchangeId, { testnet });
+  await withMarkets(ex, `${exchangeId}:${testnet}`);
+}
+
+/**
+ * How far past the quoted price an order may fill. Orders are immediate-or-cancel
+ * at this bound, so they fill now, fill partly, or do nothing. Nothing is ever
+ * left resting on the book with no process watching it.
+ */
+const MAX_SLIPPAGE = 0.003;
+
 /** Import CCXT on first use, never at boot. */
 async function loadCcxt() {
   if (ccxtModule) return ccxtModule;
@@ -189,18 +217,24 @@ export async function placeOrder(deviceId, exchangeId, order, opts = {}) {
     return { ok: false, status: "refused", reason: "trading is halted by the safety circuit breaker" };
   }
 
-  const symbol = normaliseSymbol(order.symbol);
+  const symbol = tradingPair(order.symbol);
   if (!symbol) {
     return { ok: false, status: "refused", reason: `"${order.symbol}" is not a usable symbol` };
+  }
+  // Matched exactly, with no default. This used to fall through to "buy" for
+  // anything that was not lower-case "sell", which turned every "SELL" plan
+  // into a purchase.
+  const side = String(order.side ?? "").toLowerCase();
+  if (side !== "buy" && side !== "sell") {
+    return { ok: false, status: "refused", reason: "side must be buy or sell" };
   }
   let amount = Number(order.amount);
   if (!Number.isFinite(amount) || amount <= 0) {
     return { ok: false, status: "refused", reason: "amount must be a positive number" };
   }
   const type = order.type === "market" && opts.allowMarket ? "market" : "limit";
-  // A limit order without a price is malformed and every venue would reject it.
-  let price = type === "limit" ? Number(order.price) : null;
-  if (type === "limit" && (!Number.isFinite(price) || price <= 0)) {
+  const quoted = Number(order.price);
+  if (type === "limit" && (!Number.isFinite(quoted) || quoted <= 0)) {
     return { ok: false, status: "refused", reason: "a limit order needs a price" };
   }
 
@@ -209,45 +243,71 @@ export async function placeOrder(deviceId, exchangeId, order, opts = {}) {
     return { ok: false, status: "refused", reason: `no stored credentials for ${exchangeId}` };
   }
 
-  const ex = await getExchange(exchangeId, { ...creds, testnet: opts.testnet ?? config.network === "testnet" });
+  const testnet = opts.testnet ?? config.network === "testnet";
+  const ex = opts.client ?? (await getExchange(exchangeId, { ...creds, testnet }));
+  let sent = false;
   try {
-    // Respect the venue's step size. Rounding *down* is deliberate: rounding up
-    // could push the order past the user's risk cap by one step.
-    if (typeof ex.amountToPrecision === "function") {
-      amount = parseFloat(ex.amountToPrecision(symbol, amount)) || amount;
-    }
-    if (type === "limit" && typeof ex.priceToPrecision === "function") {
-      price = parseFloat(ex.priceToPrecision(symbol, price)) || price;
-    }
-
-    const minCost = ex.market?.limits?.cost?.min;
-    if (Number.isFinite(minCost) && type === "limit" && amount * price < minCost) {
+    if (!opts.client) await withMarkets(ex, `${exchangeId}:${testnet}`);
+    const market = ex.market(symbol);
+    amount = Number(ex.amountToPrecision(symbol, amount));
+    const price =
+      type === "limit"
+        ? Number(ex.priceToPrecision(symbol, quoted * (side === "buy" ? 1 + MAX_SLIPPAGE : 1 - MAX_SLIPPAGE)))
+        : undefined;
+    if (!(amount > 0)) return { ok: false, status: "refused", reason: "order is smaller than this exchange's step size" };
+    const minCost = market?.limits?.cost?.min;
+    if (Number.isFinite(minCost) && amount * (price ?? quoted) < minCost) {
       return { ok: false, status: "refused", reason: `order is below this exchange's minimum (${minCost})` };
     }
 
-    const request = { symbol, type, side: order.side === "sell" ? "sell" : "buy", amount };
-    if (type === "limit") request.price = price;
-
-    const placed = await ex.createOrder(request);
+    const params = type === "limit" ? { timeInForce: "IOC" } : {};
+    // The venue rejects a repeat of the same id, so a retry cannot double-buy.
+    if (order.clientOrderId) params.clientOrderId = order.clientOrderId;
+    sent = true;
+    let placed = await ex.createOrder(symbol, type, side, amount, price, params);
+    // Several venues acknowledge with only an id; ask what actually happened.
+    if (placed?.id && !Number.isFinite(placed.filled)) {
+      placed = { ...placed, ...(await ex.fetchOrder(placed.id, symbol).catch(() => ({}))) };
+    }
+    const filled = Number.isFinite(placed?.filled) ? placed.filled : null;
     return {
       ok: true,
-      status: placed?.status ?? "submitted",
+      status: filled === null ? "submitted" : filled > 0 ? "filled" : "unfilled",
       exchange: exchangeId,
       exchangeOrderId: placed?.id ?? null,
       symbol,
-      side: request.side,
+      side,
       type,
-      amount: request.amount,
-      price: request.price ?? placed?.price ?? null,
+      amount,
+      filled,
+      price: placed?.average ?? placed?.price ?? price ?? null,
       fee: placed?.fee?.cost ?? null,
       feeCurrency: placed?.fee?.currency ?? null,
       timestamp: placed?.timestamp ?? Date.now(),
-      // Stated explicitly: a user must never have to guess whether real funds
-      // moved. Sandbox orders are simulations, full stop.
-      simulated: Boolean(ex.options?.sandbox),
+      simulated: testnet,
     };
   } catch (err) {
-    return { ok: false, status: "failed", reason: err.message ?? "order failed" };
+    // A timeout after sending is not a failure: the order may be live. Saying
+    // "failed" would invite a retry and a second purchase.
+    const uncertain = sent && /timeout|network|ECONN|not available/i.test(`${err?.constructor?.name} ${err?.message}`);
+    return { ok: false, status: uncertain ? "unknown" : "failed", reason: err.message ?? "order failed" };
+  }
+}
+
+/**
+ * What an exchange actually filled, for an order it never confirmed. Read-only.
+ * @returns `{ ok, amount, price }`, with the average price of what was filled
+ */
+export async function fetchFills(deviceId, exchangeId, { symbol, side, since, orderId = null, testnet }) {
+  const creds = await readCredentials(deviceId, exchangeId);
+  if (!creds) return { ok: false, amount: 0 };
+  try {
+    const ex = await getExchange(exchangeId, { ...creds, testnet: testnet ?? config.network === "testnet" });
+    const trades = (await ex.fetchMyTrades(tradingPair(symbol), since, 50)).filter((t) => t.side === side && t.timestamp >= since && (!orderId || !t.order || t.order === orderId));
+    const amount = trades.reduce((s, t) => s + t.amount, 0);
+    return { ok: true, amount, price: amount ? trades.reduce((s, t) => s + t.amount * t.price, 0) / amount : null };
+  } catch {
+    return { ok: false, amount: 0 };
   }
 }
 
@@ -311,4 +371,18 @@ export function normaliseSymbol(raw) {
     if (s.endsWith(q) && s.length > q.length) return `${s.slice(0, -q.length)}/${q}`;
   }
   return null;
+}
+
+/**
+ * The pair to trade for a symbol the app holds.
+ *
+ * App symbols are base assets ("SOL", "WBTC"), which `normaliseSymbol` rejects
+ * or misreads because it expects a pair ("WBTC" parses as W/BTC). A bare base is
+ * quoted in USDT; anything already carrying a dollar quote is parsed as a pair.
+ */
+export function tradingPair(raw) {
+  if (typeof raw !== "string") return null;
+  const s = raw.trim().toUpperCase();
+  if (/[/-]/.test(s) || /.(USDT|USDC|FDUSD|USD)$/.test(s)) return normaliseSymbol(s);
+  return /^[A-Z0-9]{1,15}$/.test(s) && !KNOWN_QUOTES.slice(0, 7).includes(s) ? `${s}/USDT` : null;
 }

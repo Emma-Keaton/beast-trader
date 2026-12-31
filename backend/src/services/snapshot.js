@@ -14,7 +14,7 @@
  * pool shows a flat 0% day and produces the wrong verdict.
  */
 
-import { bestPair, listedTicker, llamaPrice } from "./data.js";
+import { bestPair, listedTicker, llamaPrice, pairByAddress } from "./data.js";
 import { fetchDailyBars } from "../ml/history.js";
 
 /**
@@ -25,20 +25,12 @@ export async function marketSnapshot(item) {
   const symbol = String(item.symbol || "").toUpperCase();
   if (!symbol) return null;
 
-  // DEX route: the chain hint means "this coin lives on a DEX".
-  if (item.chain && item.chain !== "coingecko" && item.chain !== "binance") {
-    const pair = await bestPair(symbol, item.chain);
-    if (!pair || !pair.price_usd) return null;
-    return {
-      ...item,
-      symbol,
-      chain: item.chain,
-      source: "dexscreener",
-      asset_class: item.chain === "solana" ? "solana" : "evm_dex",
-      ...priceFields(pair),
-      liquidity_usd: pair.liquidity_usd,
-      address: item.address ?? pair.address ?? null,
-    };
+  // DEX route: the chain hint means "this coin lives on a DEX", and so does a
+  // contract address, which must never fall through to a listed coin's price.
+  const chain = item.chain && item.chain !== "coingecko" && item.chain !== "binance" ? item.chain : null;
+  if (chain || item.address) {
+    const pair = item.address ? await pairByAddress(chain, item.address) : await bestPair(symbol, chain);
+    return pair?.price_usd ? dexSnapshot(item, symbol, pair) : null;
   }
 
   // Listed-coin route: Binance ticker, plus history for the model.
@@ -61,19 +53,19 @@ export async function marketSnapshot(item) {
 
   // Last resort: a DEX pool, for a listed coin Binance does not carry.
   const pair = await bestPair(symbol);
-  if (pair?.price_usd) {
-    return {
-      ...item,
-      symbol,
-      chain: pair.chain,
-      source: "dexscreener",
-      asset_class: pair.chain === "solana" ? "solana" : "evm_dex",
-      ...priceFields(pair),
-      liquidity_usd: pair.liquidity_usd,
-    };
-  }
-  return null;
+  return pair?.price_usd ? dexSnapshot(item, symbol, pair) : null;
 }
+
+const dexSnapshot = (item, symbol, pair) => ({
+  ...item,
+  symbol,
+  chain: pair.chain,
+  source: "dexscreener",
+  asset_class: pair.chain === "solana" ? "solana" : "evm_dex",
+  ...priceFields(pair),
+  liquidity_usd: pair.liquidity_usd,
+  address: pair.address ?? null,
+});
 
 /**
  * Cross-check a DEX price against DefiLlama, which aggregates far more pools.

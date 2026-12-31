@@ -20,7 +20,55 @@ function loadEnv(file) {
 loadEnv(path.join(__dirname, "..", ".env"));
 loadEnv(path.join(__dirname, "..", "..", ".env"));
 
+/** Vercel sets this. Its filesystem is read-only apart from /tmp. */
+const onVercel = Boolean(process.env.VERCEL);
+const https = (v) => (/^https:\/\//.test(v ?? "") ? v.replace(/\/+$/, "") : "");
+const list = (v) => String(v || "").split(",").map((x) => x.trim()).filter(Boolean);
+
 export const config = {
+  onVercel,
+  production: onVercel || process.env.NODE_ENV === "production",
+  /** Browser origins allowed to call the API, comma separated. */
+  corsOrigins: list(process.env.CORS_ORIGINS),
+  /** Shared secret for the scheduler (Supabase pg_cron) calling /api/cron/*. */
+  cronSecret: process.env.CRON_SECRET || "",
+  /** This server's own address. Vercel provides its production domain. */
+  publicUrl: https(process.env.PUBLIC_URL) || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : ""),
+  telegram: {
+    /** Where the Mini App lives. Defaults to the first allowed web origin. */
+    webAppUrl: https(process.env.WEB_APP_URL) || https(list(process.env.CORS_ORIGINS)[0]),
+    botToken: process.env.BOT_TOKEN || "",
+    /** Echoed by Telegram in a header on every webhook call. */
+    webhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET || "",
+    adminIds: list(process.env.ADMIN_CHAT_IDS),
+  },
+  /**
+   * Optional language model for signals the rule parser cannot read.
+   * Any OpenAI-compatible endpoint: Groq's free tier, OpenRouter, or a
+   * self-hosted Ollama / vLLM. Unset means rules only.
+   */
+  llm: {
+    baseUrl: (process.env.LLM_BASE_URL || "").replace(/\/+$/, ""),
+    apiKey: process.env.LLM_API_KEY || "",
+    model: process.env.LLM_MODEL || "",
+    timeoutMs: Number(process.env.LLM_TIMEOUT_MS || 4000),
+  },
+  /**
+   * Trading wallets for on-chain coins. All six come from `npm run privy:setup`;
+   * with any missing, on-chain trades stay in practice mode.
+   */
+  privy: {
+    appId: process.env.PRIVY_APP_ID || "",
+    appSecret: process.env.PRIVY_APP_SECRET || "",
+    authorizationKey: process.env.PRIVY_AUTHORIZATION_KEY || "",
+    signerId: process.env.PRIVY_SIGNER_ID || "",
+    policies: { ethereum: process.env.PRIVY_POLICY_EVM || "", solana: process.env.PRIVY_POLICY_SOLANA || "" },
+  },
+  jupiterApiKey: process.env.JUPITER_API_KEY || "",
+  /** Your own chain connections, tried before the free public ones. */
+  rpc: Object.fromEntries(
+    Object.entries({ solana: "SOLANA", ethereum: "ETH", base: "BASE", arbitrum: "ARBITRUM", bsc: "BSC", polygon: "POLYGON", avalanche: "AVALANCHE" }).map(([chain, name]) => [chain, https(process.env[`${name}_RPC_URL`] || "")]),
+  ),
   port: Number(process.env.PORT || 8787),
   jwtSecret: process.env.JWT_SECRET || crypto.randomBytes(32).toString("hex"),
   jwtTtlDays: 30,
@@ -117,7 +165,35 @@ export const config = {
    */
   dataDir: process.env.DATA_DIR
     ? path.resolve(path.join(__dirname, ".."), process.env.DATA_DIR)
-    : path.join(__dirname, "..", "data"),
+    : onVercel
+      ? "/tmp/beast-data"
+      : path.join(__dirname, "..", "data"),
+  /** Trained models ship with the deployment, so they are read from the bundle. */
+  modelsDir:
+    onVercel && !process.env.DATA_DIR
+      ? path.join(__dirname, "..", "data", "models")
+      : null,
 };
+config.modelsDir ??= path.join(config.dataDir, "models");
+
+/**
+ * Settings a public deployment cannot safely run without.
+ *
+ * JWT_SECRET matters twice: it signs sessions and derives the key that encrypts
+ * exchange credentials. The random development fallback differs per process, so
+ * on serverless every cold start would log users out and orphan their keys.
+ */
+export function productionProblems() {
+  if (!config.production) return [];
+  const out = [];
+  if ((process.env.JWT_SECRET || "").length < 32) out.push("JWT_SECRET must be set to at least 32 characters");
+  if (!config.supabaseUrl || !config.supabaseKey) out.push("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set");
+  if (config.cronSecret.length < 16) out.push("CRON_SECRET must be set to at least 16 characters");
+  if (!config.corsOrigins.length) out.push("CORS_ORIGINS must list the web app's origin");
+  if (config.telegram.botToken && config.telegram.webhookSecret.length < 16) {
+    out.push("TELEGRAM_WEBHOOK_SECRET must be set when BOT_TOKEN is");
+  }
+  return out;
+}
 
 export const usingSupabase = Boolean(config.supabaseUrl && config.supabaseKey);
