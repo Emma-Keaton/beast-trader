@@ -57,7 +57,7 @@ function findSymbol(text) {
   ];
   for (const re of tries) {
     for (const m of text.matchAll(re)) {
-      const s = ok(m[1]?.replace(/(?:USDT|USDC)$/i, ""));
+      const s = ok(m[1]?.replace(/(?<=\w{2})(?:USDT|USDC|USD)$/i, ""));
       if (s) return s;
     }
   }
@@ -67,8 +67,13 @@ function findSymbol(text) {
   return name ? NAMES[name[1].toUpperCase()] : null;
 }
 
+const MY_BUY = /(?:^|\n|\b(?:i|we|i'?ve)\s+)\s*(?:just\s+)?(?:bought|aped|top[\s-]?blasted|grabbed|loaded|added|buying|aping)\b/i;
+
 /** Direction, or null when absent or when the text argues both ways. */
-function findSide(text) {
+function findSide(text, address) {
+  // "i just aped $ember" is a call only when it names the exact coin. Without
+  // that it may be a story, and "MicroStrategy bought" is somebody else's trade.
+  if (address && MY_BUY.test(text) && !/\b(?:sell|selling|sold|short|shorting)\b/i.test(text)) return "buy";
   // "stop loss" and "take profit" are parts of any trade, not directions.
   const t = text.replace(/stop[\s-]*loss|take[\s-]*profit|short[\s-]*term|long[\s-]*term|sell[\s-]*(?:targets?|zone|wall)|buy[\s-]*(?:zone|wall|targets?)/gi, " ");
   if (/\b(?:don'?t|do not|never|avoid|not)\s+(?:\w+\s+)?(?:buy|long|sell|short)/i.test(t)) return null;
@@ -93,6 +98,25 @@ function findWhale(text) {
   return { amount_usd: Number(usd[1].replace(/,/g, "")) * mult, flow };
 }
 
+/**
+ * Posts celebrating or closing an earlier call. They name the coin, the
+ * direction and the targets just like a new call does, and arrive after the move.
+ */
+const any = (...parts) => new RegExp(parts.join("|"), "i");
+const OVER = any(
+  String.raw`\b(?:tp|target|take[\s-]*profit|sl|stop(?:[\s-]*loss)?|entry|entries)s?\s*#?\d*\s*[-:–]?\s*(?:is |was |has been |have been |got |all )?(?:hit|reached|done|achieved|smashed|completed|destroyed|filled)\b`,
+  String.raw`\b(?:hit|reached|smashed|achieved|completed)\s+(?:our |the |its |all |first |second |third |final |full )*(?:tp|targets?|take[\s-]*profit|stop)\b`,
+  String.raw`\b(?:tp|targets?)\s*#?\d*\s*[:=-]?\s*\$?[\d.,]+\s*\$?\s*(?:✅|✔|☑)`,
+  String.raw`\b(?:stopped out|trade (?:closed|result)|signal (?:closed|result))\b`,
+);
+/** Also said beside real calls ("move the stop to entry after the first target"), so a full set of levels outweighs these. */
+const MAYBE_OVER = any(
+  String.raw`\bprofits?\s*[:=]?\s*\+?\d+(?:\.\d+)?\s*%|\d\s*%\s*(?:\+\s*)?(?:profits?|gains?|roi|loss)\b`,
+  String.raw`\b(?:profits?|gains?)\s+(?:booked|secured|made|taken|so far)|\b(?:booked|secured|locked)\s+(?:\w+ ){0,2}(?:profits?|gains?)\b`,
+  String.raw`\b(?:closed? (?:at|this|all|now|manually|\d+\s*%)|move (?:your |the )?(?:sl|stop)|sl moved|break[\s-]?even|cancell?ed|(?:we|i) (?:called|predicted|shared|gave))\b`,
+);
+export const isRecap = (text, full = false) => OVER.test(text) || (!full && MAYBE_OVER.test(text));
+
 export function parseSignal(input) {
   const text = String(input ?? "").replace(/[\u200b-\u200f\ufeff*_`]/g, "").slice(0, 4000);
   const address =
@@ -100,25 +124,40 @@ export function parseSignal(input) {
   const body = (address ? text.replaceAll(address, " ") : text)
     // "TP1: 160" and "Target 2 172" number their targets. Drop the numbering so
     // it can never be read as a price.
-    .replace(/\b(tp|targets?|take[\s-]*profits?)\s*#?[1-9](?=\s*[:=@)]|\s*[-–—.]\s|\s+\$?\d)/gi, "$1 ");
+    .replace(/\b(tp|targets?|take[\s-]*profits?)\s*#?[1-9](?=\s*[:=@)]|\s*[-–—.]\s|\s+\$?\d)/gi, "$1 ")
+    // Lists: "Targets:\n1)🟩 25.00\n2)🟩 25.25" and "Targets: • 32 • 33".
+    .replace(/(^|\n)[^\S\n]*1\s*[).][^\S\n]*[^\w\s.$]*[^\S\n]*(?=\$?\.?\d)/g, " ")
+    .replace(/(^|\n)[^\S\n]*[2-9]\s*[).][^\S\n]*[^\w\s.$]*[^\S\n]*(?=\$?\.?\d)/g, ", ")
+    .replace(/([:?]\s*)[•▪●]\s*(?=\$?\.?\d)/g, "$1")
+    .replace(/\s*[•▪●]\s*(?=\$?\.?\d)/g, ", ");
   const chain = CHAINS.find(([, re]) => re.test(text))?.[0] ?? null;
 
-  const side = findSide(body);
+  const side = findSide(body, address);
   const whale = side ? null : findWhale(body);
   const targets = [];
   for (const m of body.matchAll(new RegExp(String.raw`\b(?:tp|target|take[\s-]*profit)s?${SEP}${NUM}`, "gi"))) targets.push(toNum(m[1], m[2]));
   const list = after(body, String.raw`\b(?:tps|targets?|take[\s-]*profits?|tp)`, 6);
 
+  const named = after(body, String.raw`\b(?:entry|entries|enter|cmp)(?:\s+(?:zone|price|targets?|now|at))*`, 2);
+  // "Buy 60000" is a price. "LONG\n3 agents agree" and "buy 2 coins" are not.
+  const counted = body.replace(/\b(buy|sell|long|short|limit)\b([^\S\n]*\n\s*|\s+)(\d{1,3})(?=\s+(?!to\b|and\b|or\b|sl\b|tp\b|stop|target|usdt?\b)[a-z]{2})/gi, "$1 ");
+  const entry = named.length ? named : after(counted, String.raw`\b(?:buy|sell|long|short|limit)(?:\s+(?:zone|price|now|at))*|@`, 2);
+  const stop = after(body, String.raw`\b(?:sl|stop[\s-]*loss|stop|invalidation)`)[0] ?? null;
+  const goals = [...new Set([...targets, ...list])];
+  // A long text with no price levels is a story about a trade, not an instruction to make one.
+  const talk = !entry.length && stop === null && !goals.length && body.length > 160;
+  const over = isRecap(body, entry.length > 0 && stop !== null && goals.length > 0);
+
   return normalise({
-    kind: whale ? "whale" : side ? "trade" : /\b(?:listing|partnership|announce|mainnet|airdrop|hack|exploit|etf|regulat)/i.test(body) ? "news" : "none",
+    kind: whale ? "whale" : side && !over && !talk ? "trade" : /\b(?:listing|partnership|announce|mainnet|airdrop|hack|exploit|etf|regulat)/i.test(body) || talk ? "news" : "none",
     symbol: findSymbol(body),
     side,
     chain,
     address,
-    entry: after(body, String.raw`\b(?:entry|entries|enter|buy|sell|long|short|cmp|limit)(?:\s+(?:zone|price|now|at))*|@`, 2),
-    stop_loss: after(body, String.raw`\b(?:sl|stop[\s-]*loss|stop|invalidation)`)[0] ?? null,
-    take_profits: [...new Set([...targets, ...list])],
-    timeframe: /\bscalp|\b(?:1|3|5|15)\s?m(?:in)?\b/i.test(body)
+    entry,
+    stop_loss: stop,
+    take_profits: goals,
+    timeframe: /\bscalp|\b(?:1|3|5|15)\s?m(?:in)?\b(?!\s*(?:mc|mcap|market))/i.test(body)
       ? "scalp"
       : /\bswing\b|\b(?:1d|1w|daily|weekly)\b/i.test(body)
         ? "swing"

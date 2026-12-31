@@ -47,11 +47,12 @@ select cron.schedule('beast-daily',    '0 8 * * *',           $$select beast_pri
 select cron.schedule('beast-improve',  '17 */6 * * *',        $$select beast_private.run_job('improve')$$);
 
 -- The free plan holds 500 MB. Pool payloads are by far the largest rows, so they
--- are slimmed first; the numeric columns used for training are kept for 90 days.
+-- are slimmed first. The rest stays two weeks: the weekly training reads it, and keeps
+-- what it learned from it outside the database.
 create or replace function beast_private.prune() returns void
 language sql set search_path = '' as $$
   update public.dex_snapshots set raw = null where raw is not null and ts < now() - interval '2 days';
-  delete from public.dex_snapshots   where ts < now() - interval '90 days';
+  delete from public.dex_snapshots   where ts < now() - interval '14 days';
   delete from public.money_movements where ts < now() - interval '7 days';
   delete from public.whale_flows     where ts < now() - interval '30 days';
   -- What the strategies learn from. A year is far more than they read back.

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { parseSignal } from "../src/services/signals/parse.js";
 import { ground, interpret } from "../src/services/signals/interpret.js";
 import { executeSignal, ingest, savePrefs, sourceTrust, stillValid } from "../src/services/signals/pipeline.js";
-import { assertPublicUrl, isPublicIp, parseChannelHtml, parseFeed, resolveSource } from "../src/services/signals/sources.js";
+import { parseChannelHtml, resolveSource } from "../src/services/signals/sources.js";
 import { findRows } from "../src/store.js";
 
 const dev = () => `signal-test-${Math.random().toString(36).slice(2, 12)}`;
@@ -125,18 +125,17 @@ test("trust follows results, slowly", () => {
   assert.ok(sourceTrust(src(50, 40, -1)) <= 0.45);
 });
 
-test("feeds cannot be pointed at private networks", async () => {
-  for (const ip of ["127.0.0.1", "10.1.2.3", "169.254.169.254", "192.168.1.1", "::1", "fd00::1", "::ffff:127.0.0.1"]) assert.equal(isPublicIp(ip), false, ip);
-  assert.equal(isPublicIp("1.1.1.1"), true);
-  for (const u of ["http://example.com/feed", "https://127.0.0.1/", "https://localhost/feed", "https://user:pw@example.com/", "file:///etc/passwd"]) await assert.rejects(assertPublicUrl(u), undefined, u);
-  await assert.rejects(resolveSource("twitter", "@x"), /no free API/);
-  assert.equal((await resolveSource("channel", "https://t.me/s/SomeChannel")).ref, "somechannel");
+test("only public Telegram channels that can be read are accepted", async () => {
+  const page = { fetchFn: async () => new Response("<html></html>") };
+  const none = { fetchFn: async () => new Response(null, { status: 302, headers: { location: "https://t.me/x" } }) };
+  for (const v of ["@SomeChannel", "https://t.me/s/SomeChannel", "https://web.telegram.org/k/#@somechannel"]) assert.equal((await resolveSource("channel", v, page)).ref, "somechannel", v);
+  for (const type of ["twitter", "website", "stocktwits", undefined]) await assert.rejects(resolveSource(type, "https://example.com/feed", page), /only public Telegram channels/);
+  for (const v of ["https://example.com/feed", "https://127.0.0.1/", "a", "@x/../y"]) await assert.rejects(resolveSource("channel", v, page), /enter a public channel name/, v);
+  await assert.rejects(resolveSource("channel", "@privateone", none), /no public page/);
+  assert.equal((await resolveSource("channel", "@slowday", { fetchFn: async () => { throw new Error("timeout"); } })).ref, "slowday", "our own trouble does not stop the user");
 });
 
-test("channel pages and feeds are parsed", () => {
+test("channel pages are parsed", () => {
   const [p] = parseChannelHtml('<div class="tgme_widget_message_wrap"><div data-post="chan/7"><div class="tgme_widget_message_text js-message_text" dir="auto">Buy <b>SOL</b><br/>SL 140 &amp; hold</div><time datetime="2026-01-01T00:00:00+00:00"></time></div></div>');
   assert.deepEqual(p, { id: "chan/7", at: "2026-01-01T00:00:00+00:00", text: "Buy SOL\nSL 140 & hold" });
-  const [f] = parseFeed("<rss><item><title><![CDATA[Listing]]></title><guid>g1</guid><pubDate>Thu, 01 Jan 2026 00:00:00 GMT</pubDate></item></rss>");
-  assert.equal(f.id, "g1");
-  assert.equal(f.at, "2026-01-01T00:00:00.000Z");
 });

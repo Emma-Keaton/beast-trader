@@ -269,7 +269,7 @@ export function parseTrendingPools(json, chain) {
     const symbol = String(a?.name ?? "").split(" / ")[0].trim().toUpperCase();
     if (!(price > 0) || !address || !/^[A-Z0-9$._-]{1,20}$/.test(symbol)) continue;
     const num = (v) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
-    const { m5 = {}, h24 = {} } = a.transactions ?? {};
+    const { m5 = {}, h1 = {}, h24 = {} } = a.transactions ?? {};
     out.push({
       symbol,
       address,
@@ -284,6 +284,8 @@ export function parseTrendingPools(json, chain) {
       price_change_24h: num(a.price_change_percentage?.h24),
       buys: h24.buys ?? null,
       sells: h24.sells ?? null,
+      buys_1h: h1.buys ?? null,
+      sells_1h: h1.sells ?? null,
       source: "geckoterminal",
       raw: { volume: { m5: num(a.volume_usd?.m5), h1: num(a.volume_usd?.h1) }, txns: { m5: { buys: m5.buys, sells: m5.sells } } },
     });

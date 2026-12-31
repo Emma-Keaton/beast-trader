@@ -13,6 +13,7 @@ import { managePositions } from "./onchain/trade.js";
 import { manageExchangePositions } from "./exchangePositions.js";
 import { closePractice } from "./practice.js";
 import { freshPicks, learn, scan, settle } from "./lab.js";
+import { judgeTips } from "./signals/hindsight.js";
 
 /** Work through devices a few at a time, stopping before the host's time limit. */
 async function eachDevice(fn, { budgetMs = 240_000, width = 4, devices = devicesWithWatchlist } = {}) {
@@ -75,7 +76,10 @@ export const JOBS = {
     return { found: opened.length, picks: picks.length, ...r };
   },
   /** Rebuilds strategies from history and finished trades. */
-  improve: async () => ({ strategies: await learn() }),
+  improve: async () => {
+    const tips = await judgeTips().catch((err) => (console.warn("[improve] tips:", err.message), null));
+    return { strategies: await learn(), tips };
+  },
 };
 
 /** Longer than the 300s function limit, so a crashed run frees itself. */
@@ -96,7 +100,7 @@ export async function runJob(name) {
   return { skipped: "already running" };
 }
 
-async function runOnceLeased(name) {
+export async function runOnceLeased(name, work = JOBS[name]) {
   const now = Date.now();
   const key = `lease:${SHARED_LEASE[name] ?? name}`;
   await insertNew("app_state", [{ key, value: { until: 0 }, updated_at: new Date(0).toISOString() }], ["key"]);
@@ -107,7 +111,7 @@ async function runOnceLeased(name) {
   const [won] = await updateWhere("app_state", { key, "value->>until": String(held?.until ?? 0) }, { value: mine, updated_at: new Date(now).toISOString() });
   if (!won) return null;
   try {
-    return await JOBS[name]();
+    return await work();
   } finally {
     await saveState(key, { until: 0 }).catch(() => {});
   }

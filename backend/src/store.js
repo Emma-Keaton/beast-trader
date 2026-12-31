@@ -369,12 +369,18 @@ export async function updateWhere(table, where, patch) {
   return hit;
 }
 
-/** Rows matching every filter, newest first. */
-export async function findRows(table, where = {}, { order = "created_at.desc", limit = 100, offset = 0, since = null } = {}) {
+const inRange = (value, op, v) => {
+  if (value === null || value === undefined) return false;
+  return op === "gte" ? value >= v : value <= v;
+};
+
+/** Rows matching every filter, newest first. `range` holds `[column, "gte" | "lte", value]`. */
+export async function findRows(table, where = {}, { order = "created_at.desc", limit = 100, offset = 0, since = null, range = [] } = {}) {
   if (usingSupabase) {
     const qs = new URLSearchParams([
       ...Object.entries(where).map(([k, v]) => [k, `eq.${v}`]),
       ...(since ? [[since[0], `gte.${since[1]}`]] : []),
+      ...range.map(([col, op, v]) => [col, `${op}.${v}`]),
       ["order", order],
       ["limit", String(limit)],
       ...(offset ? [["offset", String(offset)]] : []),
@@ -383,10 +389,10 @@ export async function findRows(table, where = {}, { order = "created_at.desc", l
     if (!res.ok) throw new Error(`supabase ${table}: ${res.status}`);
     return res.json();
   }
-  const [col, dir] = order.split(".");
+  const [col, dir] = order.split(",")[0].split(".");
   const sign = dir === "asc" ? 1 : -1;
   return (readLocal()[table] ?? [])
-    .filter((r) => matcherMatches(r, where) && (!since || String(r[since[0]] ?? "") >= since[1]))
+    .filter((r) => matcherMatches(r, where) && (!since || String(r[since[0]] ?? "") >= since[1]) && range.every(([col, op, v]) => inRange(r[col], op, v)))
     .sort((a, b) => String(a[col] ?? "").localeCompare(String(b[col] ?? "")) * sign)
     .slice(offset, offset + limit);
 }

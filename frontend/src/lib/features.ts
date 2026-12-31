@@ -37,7 +37,7 @@ export const FEATURES = [
   },
   {
     id: "tips", path: "/ai/tips", title: "Tips from other people",
-    what: "Follow Telegram channels or news feeds, or paste a tip. Beast turns the message into a clear trade.",
+    what: "Follow public Telegram channels, or paste a tip. Beast turns the message into a clear trade.",
     how: "The AI picks out the coin, the price to buy at, and when to get out, then checks it against what big money is doing. It also counts how often each source is right.",
     use: "Test a source with practice money first. Its score tells you whether it deserves real money.",
   },

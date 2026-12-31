@@ -412,8 +412,8 @@ create table if not exists app_state (
 create table if not exists signal_sources (
   id uuid primary key default gen_random_uuid(),
   device_id text not null,
-  source_type text not null check (source_type in ('channel', 'group', 'website')),
-  source_ref text not null,              -- channel name, group id, or feed URL
+  source_type text not null check (source_type in ('channel', 'group')),
+  source_ref text not null,              -- channel name or group id
   source_name text not null,
   is_active boolean not null default true,
   -- Track record, updated only when a resulting order settles.
@@ -425,6 +425,9 @@ create table if not exists signal_sources (
   created_at timestamptz default now(),
   unique (device_id, source_type, source_ref)
 );
+-- A user's own rules for one source. Empty means their general rules for tips apply.
+alter table signal_sources add column if not exists auto_trade boolean;
+alter table signal_sources add column if not exists max_position_usd numeric check (max_position_usd > 0);
 create index if not exists signal_sources_ref_idx on signal_sources (source_type, source_ref) where is_active;
 
 create table if not exists raw_signals (
@@ -575,6 +578,13 @@ alter table proposals add column if not exists chain text;
 alter table proposals add column if not exists plan jsonb;
 
 alter table dex_snapshots add column if not exists address text;
+alter table dex_snapshots add column if not exists buys_1h integer;
+alter table dex_snapshots add column if not exists sells_1h integer;
+
+-- What would have happened had a tip been followed. Filled in two days later.
+alter table ai_signals add column if not exists judged boolean not null default false;
+alter table ai_signals add column if not exists outcome_return numeric;
+create index if not exists ai_signals_unjudged on ai_signals (created_at) where not judged and kind = 'trade';
 
 -- ── Databases created from the short-lived chat_id version of this file ─────
 do $$

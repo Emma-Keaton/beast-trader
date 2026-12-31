@@ -57,3 +57,6 @@ backend/.shards/
 
 # Model results from this computer. The live app starts its own record.
 backend/data/scoreboard.json
+
+# Downloaded price history for the weekly training.
+backend/data/training/

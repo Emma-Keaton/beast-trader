@@ -138,7 +138,7 @@ test("machine endpoints need their secrets", async () => {
   assert.equal((await call("/api/telegram/webhook", { method: "POST", headers: { "X-Telegram-Bot-Api-Secret-Token": "hook-secret-for-tests" }, body: {} })).status, 200);
 });
 
-test("every signal route answers, scoped to its owner", async () => {
+test("every signal route answers, scoped to its owner", async (t) => {
   const s = async () => {
     const r = await call("/api/auth/session", { method: "POST", headers: { "X-Device-ID": id() }, body: {} });
     return { Authorization: `Bearer ${(await r.json()).token}` };
@@ -147,6 +147,10 @@ test("every signal route answers, scoped to its owner", async () => {
   for (const p of ["/api/signal-sources", "/api/ai-signals", "/api/money-movements", "/api/trade-executions", "/api/user-preferences", "/api/risk", "/api/proposals", "/api/live/readiness"]) {
     assert.equal((await call(p, { headers: a })).status, 200, p);
   }
+  const real = globalThis.fetch;
+  t.after(() => (globalThis.fetch = real));
+  globalThis.fetch = (url, init) => (String(url).startsWith("https://t.me/") ? Promise.resolve(new Response("<html></html>")) : real(url, init));
+  assert.equal((await call("/api/signal-sources", { method: "POST", headers: a, body: { type: "website", value: "https://example.com/feed" } })).status, 400);
   const src = await (await call("/api/signal-sources", { method: "POST", headers: a, body: { type: "channel", value: "@some_channel" } })).json();
   assert.equal((await call(`/api/signal-sources/${src.id}`, { method: "PATCH", headers: b, body: { is_active: false } })).status, 404);
   assert.equal((await call(`/api/signal-sources/${src.id}`, { method: "PATCH", headers: a, body: { is_active: false } })).status, 200);

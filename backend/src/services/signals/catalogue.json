@@ -1,0 +1,596 @@
+[
+ {
+  "type": "channel",
+  "ref": "alphataylorgems",
+  "name": "@alphataylorgems",
+  "known": true,
+  "verdict": "unproven",
+  "calls": 9,
+  "days": 9,
+  "won": 0.556,
+  "average": 0.0139,
+  "certainty": null,
+  "early": {
+   "calls": 9,
+   "days": 9,
+   "won": 0.556,
+   "average": 0.0139,
+   "certainty": null
+  },
+  "late": {
+   "calls": 0,
+   "days": 0,
+   "won": null,
+   "average": null,
+   "certainty": null
+  },
+  "checked_at": "2026-12-31T13:45:46.953Z"
+ },
+ {
+  "type": "channel",
+  "ref": "binancekillers",
+  "name": "@binancekillers",
+  "known": true,
+  "verdict": "unproven",
+  "calls": 10,
+  "days": 9,
+  "won": 0.5,
+  "average": 0.0165,
+  "certainty": null,
+  "early": {
+   "calls": 8,
+   "days": 7,
+   "won": 0.5,
+   "average": 0.012,
+   "certainty": null
+  },
+  "late": {
+   "calls": 2,
+   "days": 2,
+   "won": 0.5,
+   "average": 0.0346,
+   "certainty": null
+  },
+  "checked_at": "2026-12-31T13:45:46.953Z"
+ },
+ {
+  "type": "channel",
+  "ref": "binance_signals",
+  "name": "@binance_signals",
+  "known": true,
+  "verdict": "loses",
+  "calls": 173,
+  "days": 89,
+  "won": 0.428,
+  "average": -0.0204,
+  "certainty": 0.161,
+  "early": {
+   "calls": 77,
+   "days": 42,
+   "won": 0.429,
+   "average": -0.024,
+   "certainty": 0.376
+  },
+  "late": {
+   "calls": 96,
+   "days": 47,
+   "won": 0.427,
+   "average": -0.0176,
+   "certainty": 0.02
+  },
+  "checked_at": "2026-12-31T13:45:46.953Z"
+ },
+ {
+  "type": "channel",
+  "ref": "bitcoinbullets",
+  "name": "@bitcoinbullets",
+  "known": true,
+  "verdict": "unproven",
+  "calls": 54,
+  "days": 35,
+  "won": 0.519,
+  "average": -0.0019,
+  "certainty": 0.191,
+  "early": {
+   "calls": 54,
+   "days": 35,
+   "won": 0.519,
+   "average": -0.0019,
+   "certainty": 0.191
+  },
+  "late": {
+   "calls": 0,
+   "days": 0,
+   "won": null,
+   "average": null,
+   "certainty": null
+  },
+  "checked_at": "2026-12-31T13:45:46.953Z"
+ },
+ {
+  "type": "channel",
+  "ref": "coincodecap",
+  "name": "@coincodecap",
+  "known": true,
+  "verdict": "loses",
+  "calls": 53,
+  "days": 47,
+  "won": 0.434,
+  "average": -0.015,
+  "certainty": 0.055,
+  "early": {
+   "calls": 24,
+   "days": 22,
+   "won": 0.5,
+   "average": -0.0053,
+   "certainty": 0.165
+  },
+  "late": {
+   "calls": 29,
+   "days": 25,
+   "won": 0.379,
+   "average": -0.0229,
+   "certainty": 0.091
+  },
+  "checked_at": "2026-12-31T13:45:46.953Z"
+ },
+ {
+  "type": "channel",
+  "ref": "cryptoclassics",
+  "name": "@cryptoclassics",
+  "known": true,
+  "verdict": "unproven",
+  "calls": 1,
+  "days": 1,
+  "won": 0,
+  "average": -0.0049,
+  "certainty": null,
+  "early": {
+   "calls": 1,
+   "days": 1,
+   "won": 0,
+   "average": -0.0049,
+   "certainty": null
+  },
+  "late": {
+   "calls": 0,
+   "days": 0,
+   "won": null,
+   "average": null,
+   "certainty": null
+  },
+  "checked_at": "2026-12-31T13:45:46.953Z"
+ },
+ {
+  "type": "channel",
+  "ref": "cryptoinnercircle",
+  "name": "@cryptoinnercircle",
+  "known": true,
+  "verdict": "unproven",
+  "calls": 81,
+  "days": 52,
+  "won": 0.444,
+  "average": 0.0019,
+  "certainty": 0.668,
+  "early": {
+   "calls": 66,
+   "days": 43,
+   "won": 0.5,
+   "average": 0.0151,
+   "certainty": 0.798
+  },
+  "late": {
+   "calls": 15,
+   "days": 9,
+   "won": 0.2,
+   "average": -0.0559,
+   "certainty": null
+  },
+  "checked_at": "2026-12-31T13:45:46.953Z"
+ },
+ {
+  "type": "channel",
+  "ref": "cryptomonk_japan",
+  "name": "@cryptomonk_japan",
+  "known": true,
+  "verdict": "loses",
+  "calls": 243,
+  "days": 200,
+  "won": 0.646,
+  "average": -0.0049,
+  "certainty": 0,
+  "early": {
+   "calls": 158,
+   "days": 126,
+   "won": 0.627,
+   "average": -0.0045,
+   "certainty": 0
+  },
+  "late": {
+   "calls": 85,
+   "days": 74,
+   "won": 0.682,
+   "average": -0.0056,
+   "certainty": 0.001
+  },
+  "checked_at": "2026-12-31T13:45:46.953Z"
+ },
+ {
+  "type": "channel",
+  "ref": "cryptosignals",
+  "name": "@cryptosignals",
+  "known": true,
+  "verdict": "loses",
+  "calls": 125,
+  "days": 72,
+  "won": 0.392,
+  "average": -0.0106,
+  "certainty": 0.059,
+  "early": {
+   "calls": 103,
+   "days": 55,
+   "won": 0.369,
+   "average": -0.0119,
+   "certainty": 0.056
+  },
+  "late": {
+   "calls": 22,
+   "days": 17,
+   "won": 0.5,
+   "average": -0.0048,
+   "certainty": 0.323
+  },
+  "checked_at": "2026-12-31T13:45:46.953Z"
+ },
+ {
+  "type": "channel",
+  "ref": "cryptosignals0rg",
+  "name": "@cryptosignals0rg",
+  "known": true,
+  "verdict": "unproven",
+  "calls": 45,
+  "days": 39,
+  "won": 0.489,
+  "average": 0.001,
+  "certainty": 0.354,
+  "early": {
+   "calls": 35,
+   "days": 31,
+   "won": 0.514,
+   "average": 0.0021,
+   "certainty": 0.629
+  },
+  "late": {
+   "calls": 10,
+   "days": 8,
+   "won": 0.4,
+   "average": -0.0029,
+   "certainty": null
+  },
+  "checked_at": "2026-12-31T13:45:46.953Z"
+ },
+ {
+  "type": "channel",
+  "ref": "cryptotrades",
+  "name": "@cryptotrades",
+  "known": true,
+  "verdict": "loses",
+  "calls": 93,
+  "days": 56,
+  "won": 0.398,
+  "average": -0.0127,
+  "certainty": 0.043,
+  "early": {
+   "calls": 70,
+   "days": 39,
+   "won": 0.357,
+   "average": -0.0165,
+   "certainty": 0.021
+  },
+  "late": {
+   "calls": 23,
+   "days": 17,
+   "won": 0.522,
+   "average": -0.001,
+   "certainty": 0.399
+  },
+  "checked_at": "2026-12-31T13:45:46.953Z"
+ },
+ {
+  "type": "channel",
+  "ref": "ggshot",
+  "name": "@ggshot",
+  "known": true,
+  "verdict": "unproven",
+  "calls": 101,
+  "days": 98,
+  "won": 0.743,
+  "average": 0.0073,
+  "certainty": 0.854,
+  "early": {
+   "calls": 79,
+   "days": 76,
+   "won": 0.734,
+   "average": 0.0086,
+   "certainty": 0.834
+  },
+  "late": {
+   "calls": 22,
+   "days": 22,
+   "won": 0.773,
+   "average": 0.0023,
+   "certainty": 0.629
+  },
+  "checked_at": "2026-12-31T13:45:46.953Z"
+ },
+ {
+  "type": "channel",
+  "ref": "lookonchainchannel",
+  "name": "@lookonchainchannel",
+  "known": true,
+  "verdict": "loses",
+  "calls": 61,
+  "days": 53,
+  "won": 0.311,
+  "average": -0.0408,
+  "certainty": 0.005,
+  "early": {
+   "calls": 34,
+   "days": 28,
+   "won": 0.235,
+   "average": -0.0698,
+   "certainty": 0.001
+  },
+  "late": {
+   "calls": 27,
+   "days": 25,
+   "won": 0.407,
+   "average": -0.0043,
+   "certainty": 0.412
+  },
+  "checked_at": "2026-12-31T13:45:46.953Z"
+ },
+ {
+  "type": "channel",
+  "ref": "michaelvandepoppe",
+  "name": "@michaelvandepoppe",
+  "known": true,
+  "verdict": "unproven",
+  "calls": 9,
+  "days": 9,
+  "won": 0.333,
+  "average": 0.0138,
+  "certainty": null,
+  "early": {
+   "calls": 6,
+   "days": 6,
+   "won": 0.5,
+   "average": 0.0363,
+   "certainty": null
+  },
+  "late": {
+   "calls": 3,
+   "days": 3,
+   "won": 0,
+   "average": -0.0312,
+   "certainty": null
+  },
+  "checked_at": "2026-12-31T13:45:46.953Z"
+ },
+ {
+  "type": "channel",
+  "ref": "signalyzevip",
+  "name": "@signalyzevip",
+  "known": true,
+  "verdict": "loses",
+  "calls": 214,
+  "days": 135,
+  "won": 0.57,
+  "average": -0.0077,
+  "certainty": 0.02,
+  "early": {
+   "calls": 153,
+   "days": 101,
+   "won": 0.51,
+   "average": -0.0113,
+   "certainty": 0.009
+  },
+  "late": {
+   "calls": 61,
+   "days": 34,
+   "won": 0.721,
+   "average": 0.0015,
+   "certainty": 0.462
+  },
+  "checked_at": "2026-12-31T13:45:46.953Z"
+ },
+ {
+  "type": "channel",
+  "ref": "thecryptoexpress",
+  "name": "@thecryptoexpress",
+  "known": true,
+  "verdict": "unproven",
+  "calls": 13,
+  "days": 12,
+  "won": 0.231,
+  "average": -0.0584,
+  "certainty": 0.002,
+  "early": {
+   "calls": 11,
+   "days": 10,
+   "won": 0.273,
+   "average": -0.0583,
+   "certainty": 0.009
+  },
+  "late": {
+   "calls": 2,
+   "days": 2,
+   "won": 0,
+   "average": -0.0588,
+   "certainty": null
+  },
+  "checked_at": "2026-12-31T13:45:46.953Z"
+ },
+ {
+  "type": "channel",
+  "ref": "vipcryptosignals",
+  "name": "@vipcryptosignals",
+  "known": true,
+  "verdict": "unproven",
+  "calls": 20,
+  "days": 6,
+  "won": 0.65,
+  "average": 0.0083,
+  "certainty": null,
+  "early": {
+   "calls": 20,
+   "days": 6,
+   "won": 0.65,
+   "average": 0.0083,
+   "certainty": null
+  },
+  "late": {
+   "calls": 0,
+   "days": 0,
+   "won": null,
+   "average": null,
+   "certainty": null
+  },
+  "checked_at": "2026-12-31T13:45:46.953Z"
+ },
+ {
+  "type": "channel",
+  "ref": "wallstreetqueenofficial",
+  "name": "@wallstreetqueenofficial",
+  "known": true,
+  "verdict": "unproven",
+  "calls": 31,
+  "days": 30,
+  "won": 0.581,
+  "average": -0.0079,
+  "certainty": 0.115,
+  "early": {
+   "calls": 25,
+   "days": 25,
+   "won": 0.56,
+   "average": -0.0109,
+   "certainty": 0.105
+  },
+  "late": {
+   "calls": 6,
+   "days": 5,
+   "won": 0.667,
+   "average": 0.0044,
+   "certainty": null
+  },
+  "checked_at": "2026-12-31T13:45:46.953Z"
+ },
+ {
+  "type": "channel",
+  "ref": "whale_alert_io",
+  "name": "@whale_alert_io",
+  "known": true,
+  "verdict": "unproven",
+  "calls": 31,
+  "days": 27,
+  "won": 0.387,
+  "average": -0.0225,
+  "certainty": 0.018,
+  "early": {
+   "calls": 6,
+   "days": 4,
+   "won": 0.167,
+   "average": -0.0431,
+   "certainty": null
+  },
+  "late": {
+   "calls": 25,
+   "days": 23,
+   "won": 0.44,
+   "average": -0.0176,
+   "certainty": 0.075
+  },
+  "checked_at": "2026-12-31T13:45:46.953Z"
+ },
+ {
+  "type": "channel",
+  "ref": "wolfoftrading",
+  "name": "@wolfoftrading",
+  "known": true,
+  "verdict": "unproven",
+  "calls": 26,
+  "days": 26,
+  "won": 0.346,
+  "average": -0.0186,
+  "certainty": 0.029,
+  "early": {
+   "calls": 17,
+   "days": 17,
+   "won": 0.353,
+   "average": -0.0184,
+   "certainty": 0.072
+  },
+  "late": {
+   "calls": 9,
+   "days": 9,
+   "won": 0.333,
+   "average": -0.019,
+   "certainty": null
+  },
+  "checked_at": "2026-12-31T13:45:46.953Z"
+ },
+ {
+  "type": "channel",
+  "ref": "elenatrenches",
+  "name": "@elenatrenches",
+  "known": true,
+  "verdict": "unproven",
+  "calls": 5,
+  "days": 5,
+  "won": 0.6,
+  "average": 2.0894,
+  "certainty": null,
+  "early": {
+   "calls": 4,
+   "days": 4,
+   "won": 0.5,
+   "average": 0.2517,
+   "certainty": null
+  },
+  "late": {
+   "calls": 1,
+   "days": 1,
+   "won": 1,
+   "average": 9.4403,
+   "certainty": null
+  },
+  "checked_at": "2026-12-31T14:47:28.943Z"
+ },
+ {
+  "type": "channel",
+  "ref": "cryptolyxecalls",
+  "name": "@cryptolyxecalls",
+  "known": true,
+  "verdict": "unproven",
+  "calls": 1,
+  "days": 1,
+  "won": 1,
+  "average": 0.0151,
+  "certainty": null,
+  "early": {
+   "calls": 1,
+   "days": 1,
+   "won": 1,
+   "average": 0.0151,
+   "certainty": null
+  },
+  "late": {
+   "calls": 0,
+   "days": 0,
+   "won": null,
+   "average": null,
+   "certainty": null
+  },
+  "checked_at": "2026-12-31T14:47:28.943Z"
+ }
+]

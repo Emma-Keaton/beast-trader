@@ -21,10 +21,16 @@ const PRACTICE_WEIGHT = 3;
 /** Inputs with no history to replay. The model may use them only after enough practice trades. */
 const LIVE_ONLY = [FEATURES.indexOf("money_flow"), FEATURES.indexOf("funding")];
 
-function lessons(history, practice) {
+/**
+ * History and practice together. Beside a very long history, three copies of
+ * each practice trade would be a whisper, so practice then counts for up to a
+ * fifth as much as all of history, and never more than 50 copies.
+ */
+export function lessons(history, practice, unknown = LIVE_ONLY) {
   const enough = practice.length >= MIN_TRAIN_TRADES;
-  const seen = enough ? practice : practice.map((r) => ({ ...r, x: r.x.map((v, i) => (LIVE_ONLY.includes(i) ? 0 : v)) }));
-  return [...history, ...Array.from({ length: PRACTICE_WEIGHT }, () => seen).flat()];
+  const seen = enough ? practice : practice.map((r) => ({ ...r, x: r.x.map((v, i) => (unknown.includes(i) ? 0 : v)) }));
+  const copies = Math.max(PRACTICE_WEIGHT, Math.min(50, Math.round(history.length / 5 / (practice.length || 1))));
+  return [...history, ...Array.from({ length: copies }, () => seen).flat()];
 }
 
 const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);
@@ -33,10 +39,17 @@ const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);
  * Replay one variant over one coin. Buys at the next bar's open. When a bar
  * touches both stop and target the stop is assumed first, because the order
  * inside a bar is unknown.
+ *
+ * @param ctx.allowed   may this coin be bought at bar `i`? (enough trading, say)
+ * @param ctx.costAt    cost of a round trip entered at bar `i`
+ * @param ctx.fundingAt what futures buyers were paying at a time, as the live app sees it
+ * @param ctx.ended     trading in this coin stopped, so whoever still held it sold at the last price
+ * @param ctx.inputs    false leaves out what the model sees, when only results matter
  */
-export function replay(id, params, c, { btc, btcIndex, moodAt = () => 0, cost = costOf("cex") } = {}) {
+export function replay(id, params, c, { btc, btcIndex, moodAt = () => 0, cost = costOf("cex"), costAt = () => cost, fundingAt = () => 0, allowed = () => true, ended = false, inputs = true } = {}) {
   const out = [];
   for (let i = WARMUP; i < c.n - 1; i++) {
+    if (!allowed(i)) continue;
     const j = btc ? (btcIndex.get(c.t[i]) ?? -1) : i;
     if (!wants(id, params, c, i, btc ?? c, j)) continue;
     const entry = c.open[i + 1];
@@ -51,35 +64,37 @@ export function replay(id, params, c, { btc, btcIndex, moodAt = () => 0, cost = 
       if (exit !== null) break;
     }
     if (exit === null) {
-      if (last - i < params.maxBars) break; // still open when the data ends
+      if (last - i < params.maxBars && !ended) break; // still open when the data ends
       k = last;
       exit = c.close[last];
     }
     out.push({
       t: c.t[i],
       end: c.t[k] + BAR_MS,
-      ret: exit / entry - 1 - cost,
-      x: featuresAt(c, i, btc ?? c, j, { mood: moodAt(c.t[i]) }),
+      ret: exit / entry - 1 - costAt(i),
+      ...(inputs ? { x: featuresAt(c, i, btc ?? c, j, { mood: moodAt(c.t[i]), funding: fundingAt(c.t[i]) }) } : {}),
     });
     i = k; // one position per coin at a time
   }
   return out;
 }
 
-const thresholdOf = (model, rows) => {
+export const thresholdOf = (model, rows) => {
   const p = rows.map((r) => predictProbability(model, r.x)).sort((a, b) => a - b);
   return p[Math.floor(p.length * SKIP_SHARE)];
 };
-const train = (rows, names = FEATURES) => fit(rows.map((r) => r.x), rows.map((r) => (r.ret > 0 ? 1 : 0)), { epochs: EPOCHS, l2: 0.02, featureNames: names });
+/** Hundreds of thousands of trades settle in far fewer passes than a few thousand do. */
+const passes = (n) => Math.max(8, Math.min(EPOCHS, Math.ceil(3e6 / n)));
+export const train = (rows, names = FEATURES) => fit(rows.map((r) => r.x), rows.map((r) => (r.ret > 0 ? 1 : 0)), { epochs: passes(rows.length), l2: 0.02, featureNames: names });
 
 /**
  * @param market   `{ SYMBOL: bars }`, including BTC
  * @param practice settled practice trades of this strategy: `{ t, ret, x }`
  * @returns `{ params, model, threshold, backtest }`, or null with too little data
  */
-export function build(id, market, { moodAt, practice = [] } = {}) {
+export function build(id, market, { moodAt, practice = [], replays = [] } = {}) {
   const s = STRATEGIES[id];
-  if (s.practiceOnly) return buildFromPractice(s, practice);
+  if (s.practiceOnly) return buildFromPractice(s, practice, replays);
   const btc = series(market.BTC);
   const btcIndex = new Map(btc.t.map((t, i) => [t, i]));
   const coins = Object.values(market).filter((b) => b.length > WARMUP + 50).map(series);
@@ -131,10 +146,13 @@ export function build(id, market, { moodAt, practice = [] } = {}) {
   };
 }
 
-/** With no price history to replay, take every trade until practice can teach a filter. */
-function buildFromPractice(s, practice) {
-  const rows = [...practice].sort((a, b) => a.t - b.t);
-  const base = { params: s.params, model: null, threshold: 0, backtest: { trained_on: { history: 0, practice: rows.length }, returns: [] } };
+/**
+ * With no price history to replay, take every trade until there are enough to
+ * teach a filter: practice trades, and `replays` of coins the collector saw.
+ */
+function buildFromPractice(s, practice, replays) {
+  const rows = [...practice, ...replays].sort((a, b) => a.t - b.t);
+  const base = { params: s.params, model: null, threshold: 0, backtest: { trained_on: { history: replays.length, practice: practice.length }, returns: [] } };
   if (rows.length < MIN_TRAIN_TRADES) return base;
   const cut = Math.floor(rows.length * 0.7);
   const [early, late] = [rows.slice(0, cut), rows.slice(cut)];

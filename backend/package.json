@@ -13,6 +13,8 @@
     "check": "npm run lint && npm test",
     "lint": "oxlint src scripts tests api",
     "train": "node scripts/train.js",
+    "dataset": "node --env-file-if-exists=.env scripts/dataset.js",
+    "train:weekly": "node --env-file-if-exists=.env --max-old-space-size=8192 scripts/train-weekly.js",
     "collect": "node scripts/intraday-collect.js",
     "model:export": "node --env-file-if-exists=.env scripts/model.js export",
     "model:import": "node --env-file-if-exists=.env scripts/model.js import",

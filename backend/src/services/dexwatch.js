@@ -92,6 +92,8 @@ export function parsePair(pair) {
     price_change_1h: numOrNull(pair.priceChange?.h1),
     price_change_24h: numOrNull(pair.priceChange?.h24),
     buys,
+    buys_1h: Number.isFinite(window1h.buys) ? window1h.buys : null,
+    sells_1h: Number.isFinite(window1h.sells) ? window1h.sells : null,
     sells,
     source: "dexscreener",
     // The full payload is kept so a mis-derived feature can be rebuilt later

@@ -66,6 +66,17 @@ then runs by itself.
 
 **Upgrading?** Run `schema.sql` and `cron.sql` again before deploying the new code.
 
+### Weekly training
+
+This trains the strategies on every coin, for free, on GitHub. In the repository, open
+**Settings > Secrets and variables > Actions** and add two secrets, with the values from step 1:
+`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. Then open **Actions > Weekly training > Run
+workflow**. After that it runs every Sunday.
+
+The first run downloads seven years of prices and takes the longest. Each run's page shows the
+results as a table. GitHub pauses scheduled runs in a public repository after 60 days without
+a commit; press **Enable workflow** on the same page to resume.
+
 ## 5. The Telegram bot and Mini App
 
 People open the app from the bot, so this step is what launches it. The Mini App
@@ -152,7 +163,7 @@ and only for a user whose own practice trades made a profit.
 
 | Job | Every | Does |
 |---|---|---|
-| signals | 1 min | reads followed channels and feeds, interprets, trades if allowed |
+| signals | 1 min | reads followed channels, interprets, trades if allowed |
 | flow | 1 min | large trades on Binance, OKX, Coinbase and Gate.io, futures bets, volume bursts, whale transfers |
 | poll | 2 min | what the AI thinks of each coin people follow |
 | positions | 1 min | sells at the stop loss, target or time limit: practice, trading wallet and exchange |
@@ -161,6 +172,7 @@ and only for a user whose own practice trades made a profit.
 | improve | 6 h | learns from finished trades, updates how much each source counts, tries out new versions |
 | daily | 08:00 UTC | sends each Telegram user their last 24 hours, if they traded |
 | prune | daily | keeps the database inside 500 MB |
+| Weekly training (GitHub) | Sunday 03:23 UTC | retrains every strategy on every coin and puts new versions on trial |
 
 Messages in groups the bot belongs to arrive by webhook, so they are read at once
 instead of on the one-minute schedule.
@@ -183,6 +195,9 @@ Any key that was ever pasted in a chat, a screenshot or a commit must be replace
 
 | What you see | Cause |
 |---|---|
+| `The server is not configured yet` | Settings from step 2 are missing. `missing` is how many; the Vercel log names them |
+| `The server could not start` | `type` and `at` name the file or package that failed |
+| `No Output Directory named "public" found` | An older version of the code. Deploy the latest commit. For the backend, set **Root Directory** to `backend` (Settings > Build and Deployment); an empty one works too. The web app always needs `frontend` |
 | The app loads but every request fails | `VITE_API_URL` is missing on the web app, or its address is not in `CORS_ORIGINS` |
 | The backend refuses to start or to answer | A required variable is missing. Its log names it |
 | `"storage"` is not `supabase` | One of the two `SUPABASE_` values is missing or cut short |

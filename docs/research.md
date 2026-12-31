@@ -1,9 +1,51 @@
 # Research
 
-What was tested, and what it means for the app. Short version: the plumbing works, and no
-strategy has yet shown a dependable profit.
+What was tested, and what it means for the app. Short version: the plumbing works. One
+strategy, Buy the dip, looks good on past prices and still has to prove itself in practice.
 
-## The five strategies, December 2026
+## Every coin since 2020, December 2026
+
+1,629 coins, January 2020 to November 2026, failed coins included. These are the trades of
+the last quarter (about 20 months), which were not used for training. After costs.
+
+| Strategy | Trades | Won | Average trade | Sure it makes money |
+|---|---|---|---|---|
+| **Buy the dip, with its AI filter** | 458 | 50% | **+0.84%** | 93.5% |
+| Buy the dip, without the AI | 1,506 | 44% | -0.30% | 50% |
+| Follow big money | 15,743 | 33% | -0.94% | 0% |
+| New highs | 1,822 | 32% | -1.03% | 0% |
+| Ride the trend | 3,185 | 36% | -1.43% | 0% |
+
+- The AI filter is what makes the dip strategy work. On its own the rule loses.
+- Four strategies were tried, so 93.5% is a little flattering. Practice trades decide.
+- On the 18 coins the app buys there were only 24 dip trades (+0.95%). Buying more coins
+  would give it more chances.
+
+## Tip channels and news, December 2026
+
+A year of posts, traded the way the app would have.
+
+- **None of the 27 Telegram channels that gave at least 15 calls passed.** Nine lost money over
+  30 calls or more; most of the others had too few calls that could be followed. The closest, `ggshot`, made +0.73% over 101 calls, but only +0.23% in
+  the last four months, and advertises over 90% accuracy.
+- Many calls could not be followed at all: the price had already left the entry zone.
+- **None of 12 news outlets passed.** Buying on good headlines and betting against bad ones
+  lost 0.1% to 0.9% each time.
+- **A trap:** through Google News, three outlets looked excellent, up to +1.27% a trade.
+  Over 75% of those headlines carried only a date, so they were "published" before the move they
+  described. With exact times the effect was gone.
+- **Two memecoin channels** were added on request. `elenatrenches`: 9 calls in a year, 5 with
+  prices, 3 of them up after 1.5% costs. One coin (EMBER, 10 times in three days) makes up almost the
+  whole result, and one text was posted three times as if it were new. `cryptolyxecalls`: mostly chat,
+  bare addresses and casino adverts; 1 readable call. Three addresses it posted alone changed by
+  +19%, +7% and -82% in three days. Both have far too few calls to judge.
+- **Copying successful traders does not work either.** Of 1,699 random Hyperliquid accounts, 61
+  to 76 had made money by a chosen date and still held $20,000. Only 30% to 39% of those made money
+  afterwards, about the same as everybody else.
+- **The shared model** was 50% sure to help when it learned from tips alone, and 88% when
+  strategy trades were added. It needs 90%, so it has no vote yet.
+
+## The five strategies on 18 coins, December 2026
 
 Tested on about 500 days of 4-hour prices for 18 coins. These results are from the last
 quarter, which was not used for training.

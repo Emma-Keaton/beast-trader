@@ -116,9 +116,27 @@ export interface MoneyMovement {
   ts: string;
 }
 
+/** How following a source would have gone over the past year. */
+export interface SourcePast {
+  type: "channel";
+  ref: string;
+  name: string;
+  verdict: "good" | "unproven" | "loses";
+  calls: number;
+  won: number | null;
+  average: number | null;
+  /** Whether there were enough calls to say anything. */
+  enough?: boolean;
+  checked_at?: string;
+}
 export interface SignalSource {
+  source_ref: string;
+  /** Null means the general rules for tips apply. */
+  auto_trade: boolean | null;
+  max_position_usd: number | null;
+  past: SourcePast | null;
   id: string;
-  source_type: "channel" | "group" | "website";
+  source_type: "channel" | "group";
   source_name: string;
   is_active: boolean;
   settled_signals: number;
@@ -133,6 +151,7 @@ export interface SignalPrefs {
   notify_signals: boolean;
   notify_whales: boolean;
   notify_trades: boolean;
+  share_results: boolean;
   notify_daily: boolean;
 }
 
@@ -244,6 +263,10 @@ export interface StrategyReport {
   strategies: Strategy[];
   trades: LabTrade[];
   last_learned: string | null;
+  /** What happened to the trades and tips the AI turned down. */
+  /** The model taught by everybody's trades. `has_vote` once its refusals were shown to help. */
+  referee?: { at: string | null; users_trades: number; has_vote: boolean; record: { learned_from: Record<string, number>; tested: number; certainty: number; kept: { trades: number; average: number | null }; refused: { trades: number; average: number | null } } | null };
+  blocked?: Record<"evidence" | "model" | "tips", { trades: number; average: number | null }>;
   /** What practice has taught the AI about each market source. Above 1 counts for more. */
   sources?: { weights: Record<string, number>; cases: Record<string, number>; ignore: Record<string, boolean> };
   autopilot: boolean;
@@ -361,10 +384,11 @@ export const api = {
     request<{ order?: Order; proposal?: Proposal }>(`/api/ai-signals/${encodeURIComponent(id)}/execute`, { method: "POST" }),
   movements: (kind = "") => request<MoneyMovement[]>(`/api/money-movements${kind ? `?kind=${kind}` : ""}`),
   signalSources: () => request<SignalSource[]>("/api/signal-sources"),
-  addSignalSource: (type: "channel" | "website", value: string) =>
-    request<SignalSource>("/api/signal-sources", { method: "POST", body: JSON.stringify({ type, value }) }),
-  toggleSignalSource: (id: string, is_active: boolean) =>
-    request<SignalSource>(`/api/signal-sources/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ is_active }) }),
+  addSignalSource: (value: string) =>
+    request<SignalSource>("/api/signal-sources", { method: "POST", body: JSON.stringify({ type: "channel", value }) }),
+  sourceCatalogue: () => request<SourcePast[]>("/api/source-catalogue"),
+  editSignalSource: (id: string, patch: { is_active?: boolean; source_name?: string; value?: string; auto_trade?: boolean | null; max_position_usd?: number | null }) =>
+    request<SignalSource>(`/api/signal-sources/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
   removeSignalSource: (id: string) => request<{ ok: boolean }>(`/api/signal-sources/${encodeURIComponent(id)}`, { method: "DELETE" }),
   signalPrefs: () => request<SignalPrefs>("/api/user-preferences"),
   saveSignalPrefs: (p: Partial<SignalPrefs>) => request<SignalPrefs>("/api/user-preferences", { method: "PUT", body: JSON.stringify(p) }),

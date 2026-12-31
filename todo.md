@@ -3,6 +3,9 @@
 ## To go live in practice mode
 
 - [ ] Replace the bot token, worker key and Turso token used by the earlier version
+- [ ] Create or restore the Supabase project. The one in the local settings no longer exists
+- [ ] Add `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `JWT_SECRET`, `CRON_SECRET` and `CORS_ORIGINS` to
+      `beast-trader-backend` on Vercel. It is deployed and waits for them
 - [ ] Follow [docs/deploy.md](docs/deploy.md), steps 1 to 5
 - [ ] Delete the old `telegram-bot` and `vercel-worker` projects on Vercel
 - [ ] See whether OKX, Coinbase and Binance answer from Vercel's servers (step 7)
@@ -16,12 +19,11 @@
 
 ## Better training data
 
-- [ ] Keep a longer price history outside the database, with past futures bets and buying
-      pressure, so the AI's money inputs can be tested on the past
-- [ ] Use the stored on-chain readings (`dex_snapshots`) to test the on-chain strategy
-- [ ] Record what happened after refused trades and tips, so refusals can be judged too
-- [ ] Replace the nightly `train-and-retrain` workflow. It hides its errors, and the
-      `improve` job already does its work
+- [ ] Add the two GitHub secrets and run the weekly training once (docs/deploy.md, step 4)
+- [ ] A history of buying pressure. Binance's archive has it, but the live prices the app
+      reads do not, so the AI could learn from it and then never see it
+- [ ] Buy more than the 18 coins? "Buy the dip" made +0.84% a trade on all coins, but found
+      only 24 trades on the 18 in 20 months
 
 ## Later
 

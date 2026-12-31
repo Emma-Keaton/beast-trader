@@ -68,6 +68,20 @@ export const STRATEGY_IDS = Object.keys(STRATEGIES);
 /** Bars needed before the first usable value. */
 export const WARMUP = 201;
 
+/** The largest (or smallest) of each `len` values, in one pass however long `len` is. */
+function extreme(src, len, beats) {
+  const out = new Array(src.length).fill(NaN);
+  const best = []; // positions whose value may still be the answer
+  let head = 0;
+  for (let i = 0; i < src.length; i++) {
+    while (best.length > head && beats(src[i], src[best.at(-1)])) best.pop();
+    best.push(i);
+    if (best[head] <= i - len) head++;
+    if (i >= len - 1) out[i] = src[best[head]];
+  }
+  return out;
+}
+
 /** Price series with lazily computed indicators. */
 export function series(bars) {
   const get = (k) => bars.map((b) => b[k]);
@@ -101,8 +115,8 @@ export function series(bars) {
   return {
     t: get("t"), open, high, low, close, volume, n,
     sma: (len) => once(`sma${len}`, () => rolling(close, len)),
-    highest: (len) => once(`hi${len}`, () => high.map((_, i) => (i < len - 1 ? NaN : Math.max(...high.slice(i - len + 1, i + 1))))),
-    lowest: (len) => once(`lo${len}`, () => low.map((_, i) => (i < len - 1 ? NaN : Math.min(...low.slice(i - len + 1, i + 1))))),
+    highest: (len) => once(`hi${len}`, () => extreme(high, len, (a, b) => a >= b)),
+    lowest: (len) => once(`lo${len}`, () => extreme(low, len, (a, b) => a <= b)),
     atr: smooth(high.map((h, i) => (i ? Math.max(h - low[i], Math.abs(h - close[i - 1]), Math.abs(low[i] - close[i - 1])) : 0)), 14),
     rsi: up.map((u, i) => (Number.isFinite(u) ? 100 - 100 / (1 + u / (down[i] || 1e-12)) : NaN)),
     /** Average of the 20 bars BEFORE this one, so a surge does not hide itself. */

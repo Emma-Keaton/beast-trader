@@ -222,9 +222,8 @@ Never send a key, password or recovery phrase in this chat. We will never ask fo
 
   async addsource({ arg, deviceId }) {
     try {
-      const type = arg.startsWith("https://") && !/^https:\/\/t\.me\//.test(arg) ? "website" : "channel";
-      const { ref, name } = await resolveSource(type, arg);
-      const [row] = await insertNew("signal_sources", [newSource(deviceId, type, ref, name)], ["device_id", "source_type", "source_ref"]);
+      const { ref, name } = await resolveSource("channel", arg);
+      const [row] = await insertNew("signal_sources", [newSource(deviceId, "channel", ref, name)], ["device_id", "source_type", "source_ref"]);
       return row ? `Following ${esc(name)}. New posts are read every couple of minutes.` : `You already follow ${esc(name)}.`;
     } catch (err) {
       return esc(err.message);

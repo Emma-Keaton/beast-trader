@@ -19,6 +19,8 @@ export function AiLayout() {
 
 const SOURCE_NAMES: Record<string, string> = { binance: "Binance", okx: "OKX", coinbase: "Coinbase", gate: "Gate.io", futures: "Futures bets", wallets: "Big wallets", pools: "On-chain pools", breadth: "The 100 largest coins" };
 
+const REFUSED = [["model", "It expected a loss"], ["evidence", "Big traders were doing the opposite"], ["tips", "Tips it did not trade"]] as const;
+
 const LEVEL: Record<Strategy["level"], { word: string; tone: string; means: string }> = {
   proven: { word: "Proven", tone: "bg-green-600/15 text-green-700 dark:text-green-300", means: "Passed every check. It may use real money if you switch that on." },
   promising: { word: "Promising", tone: "bg-sky-500/15 text-sky-700 dark:text-sky-300", means: "Making money in practice so far. Practice only until it is proven." },
@@ -42,10 +44,12 @@ export default function Strategies() {
   const [report, setReport] = useState<StrategyReport | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState("");
+  const [sharing, setSharing] = useState<boolean | null>(null);
 
   useEffect(() => {
     const load = () => api.strategies().then((r) => { setReport(r); setFailed(false); }).catch(() => setFailed(true));
     void load();
+    api.signalPrefs().then((p) => setSharing(p.share_results)).catch(() => {});
     const t = setInterval(load, 60_000);
     return () => clearInterval(t);
   }, []);
@@ -127,6 +131,37 @@ export default function Strategies() {
                 })}
               </Card>
             )}
+          </section>
+
+          <section>
+            <h2 className="mb-1 font-display text-lg font-bold">What the AI turned down</h2>
+            <p className="muted-caption mb-2">It follows these to the end too, to learn whether saying no was right.</p>
+            <Card className="divide-y divide-slate-200 dark:divide-slate-800">
+              {REFUSED.map(([id, label]) => {
+                const r = report.blocked?.[id];
+                return (
+                  <div key={id} className="flex justify-between gap-3 px-4 py-3 text-sm">
+                    <span>{label}</span>
+                    <span className="text-right text-slate-500 dark:text-slate-400">{!r?.trades ? "None finished yet" : `${r.trades} finished, ${(r.average ?? 0) < 0 ? "would have lost" : "would have made"} ${Math.abs((r.average ?? 0) * 100).toFixed(2)}% on average`}</span>
+                  </div>
+                );
+              })}
+            </Card>
+          </section>
+
+          <section>
+            <h2 className="mb-2 font-display text-lg font-bold">What everybody's trades teach it</h2>
+            <Card className="space-y-4 p-4">
+              <p className="text-sm">{report.referee?.record
+                ? `One shared model learned from ${Object.values(report.referee.record.learned_from).reduce((a, b) => a + b, 0).toLocaleString()} trades: the strategies', tips', and yours and other people's. ${report.referee.has_vote ? "Turning trades down has helped, so it may now warn you off a tip." : "Turning trades down has not clearly helped yet, so it only watches for now."}`
+                : "One shared model learns from the strategies' trades, tips, and everybody's own trades. It starts once enough of them are finished."}</p>
+              {sharing !== null && (
+                <Switch title="Let my finished trades help train it" checked={sharing} disabled={busy === "share"} onChange={(on) => {
+                  setBusy("share");
+                  api.saveSignalPrefs({ share_results: on }).then((p) => setSharing(p.share_results)).catch((e) => toast("error", (e as Error).message)).finally(() => setBusy(""));
+                }} hint="Only the coin, time, direction, prices and result are used. Never your name, balance or trade size." />
+              )}
+            </Card>
           </section>
 
           <section>

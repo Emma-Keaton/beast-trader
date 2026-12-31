@@ -21,7 +21,9 @@ import { UNIVERSE, listedCoins, market, moodHistory } from "./bars.js";
 import { pairByAddress } from "./data.js";
 import { gather, priceIsOff, readEvidence } from "./evidence.js";
 import { sourceRecord, updateSourceRecord } from "./sourceRecord.js";
+import { refusedTips } from "./signals/hindsight.js";
 import { exitReason } from "./onchain/trade.js";
+import { brain } from "./brain.js";
 import { checkToken } from "./onchain/tokencheck.js";
 import { isTokenAddress } from "./onchain/chains.js";
 
@@ -88,6 +90,23 @@ const averageOf = (trades) => (trades.length ? trades.reduce((s, t) => s + Numbe
 const TRIAL_TRADES = 20;
 const TRIAL_MAX_DAYS = 45;
 
+/** All finished trades of a strategy that carry what the model saw, refused ones included. */
+export async function practiceOf(id, { max = 1000 } = {}) {
+  const rows = [];
+  for (;;) {
+    const page = await findRows("lab_trades", { strategy: id, status: "settled" }, { order: "opened_at.desc", limit: 1000, offset: rows.length });
+    rows.push(...page);
+    if (page.length < 1000 || rows.length >= max) break;
+  }
+  return rows
+    .filter((t) => Array.isArray(t.features) && t.features.length === (STRATEGIES[id].features ?? FEATURES).length)
+    .map((t) => ({ t: Date.parse(t.opened_at), ret: Number(t.return_pct), x: t.features }));
+}
+
+/** While the weekly training on every coin is running, the app leaves new versions to it. */
+const WEEKLY = "weekly_training";
+const weeklyRuns = async (now) => now - Date.parse((await loadState(WEEKLY))?.at ?? 0) < 15 * DAY;
+
 /** Has the version on trial beaten the one in use, over the same period? */
 export function trialVerdict(candidate, active, startedAt, now = Date.now()) {
   const since = active.filter((t) => Date.parse(t.opened_at) >= Date.parse(startedAt));
@@ -102,11 +121,14 @@ const setStatus = (v, from, to) =>
 /**
  * Improve every strategy. A version already in use is never overwritten: a new
  * one trades beside it, on paper, and replaces it only by doing better.
+ *
+ * @param built versions made elsewhere, by the weekly training: `{ strategy: version }`
  */
-export async function learn({ force = false, history, mood, now = Date.now() } = {}) {
+export async function learn({ force = false, history, mood, built: ready, now = Date.now() } = {}) {
   const report = {};
   await updateSourceRecord(now).catch((err) => console.warn("[lab] source record:", err.message));
   const due = [];
+  const leave = !ready && !force && (await weeklyRuns(now));
   for (const id of STRATEGY_IDS) {
     const all = await findRows("strategy_versions", { strategy: id }, { limit: 20 });
     let active = all.find((v) => v.status === "active");
@@ -128,26 +150,28 @@ export async function learn({ force = false, history, mood, now = Date.now() } =
     }
     const age = active ? now - Date.parse(all[0].created_at) : Infinity;
     const fresh = active ? (await settledOf(active.id)).filter((t) => Date.parse(t.settled_at) > Date.parse(all[0].created_at)).length : 0;
-    if (active && !force && !(age > 7 * DAY && fresh >= 10) && !(age > 21 * DAY)) {
+    const firstWide = ready && active && all[0].source === "built" && !all[0].backtest?.dataset && !STRATEGIES[id].practiceOnly;
+    if (active && leave) {
+      report[id] = "the weekly training builds the next version";
+      continue;
+    }
+    if (active && !force && !firstWide && !(age > 7 * DAY && fresh >= 10) && !(age > 21 * DAY)) {
       report[id] = "up to date";
       continue;
     }
     due.push({ id, active });
   }
   if (due.length) {
-    const needsHistory = due.some((d) => !STRATEGIES[d.id].practiceOnly);
+    const needsHistory = !ready && due.some((d) => !STRATEGIES[d.id].practiceOnly);
     // Half at a time: quick, and still inside the free limits.
     const bars = history ?? (needsHistory ? Object.assign({}, ...(await Promise.all([0, 1].map((k) => market(UNIVERSE.filter((_, i) => i % 2 === k), 3000, { gapMs: 1500 }))))) : {});
-    const moodAt = (mood ?? (await moodHistory())).at;
+    const moodAt = ready ? null : (mood ?? (await moodHistory())).at;
     for (const { id, active } of due) {
-      if (!STRATEGIES[id].practiceOnly && !(bars.BTC?.length > 1000)) {
+      if (!ready && !STRATEGIES[id].practiceOnly && !(bars.BTC?.length > 1000)) {
         report[id] = "no price history available";
         continue;
       }
-      const practice = (await findRows("lab_trades", { strategy: id, status: "settled" }, { order: "opened_at.desc", limit: 1000 }))
-        .filter((t) => Array.isArray(t.features) && t.features.length === (STRATEGIES[id].features ?? FEATURES).length)
-        .map((t) => ({ t: Date.parse(t.opened_at), ret: Number(t.return_pct), x: t.features }));
-      const built = build(id, bars, { moodAt, practice });
+      const built = ready ? ready[id] : build(id, bars, { moodAt, practice: await practiceOf(id) });
       if (!built) {
         report[id] = "too few trades in history";
         continue;
@@ -162,9 +186,13 @@ export async function learn({ force = false, history, mood, now = Date.now() } =
     }
   }
   forget();
+  if (ready) await saveState(WEEKLY, { at: new Date(now).toISOString() });
   await saveState("lab_learn", { at: new Date(now).toISOString(), report });
   return report;
 }
+
+/** Trades the model turned down are still followed to the end, or nobody could tell whether it was right. */
+export const UNLIKELY = "the AI expected a loss";
 
 /* ── finding trades ───────────────────────────────────────────────────────── */
 
@@ -209,11 +237,11 @@ async function scanListed(versions, evidence, { bars, now }) {
     for (const v of versions) {
       if (holding.has(`${v.id}:${symbol}`) || !wants(v.strategy, v.params, c, i, btc, btc.n - 1)) continue;
       const p = await score(v, x);
-      if (p !== null && p < Number(v.threshold)) continue;
+      const unlikely = p !== null && p < Number(v.threshold);
       const { stop, target } = levels(v.strategy, v.params, price, c.atr[i]);
       opened.push(await open(v, {
         symbol, entry_price: price, stop_loss: stop, take_profit: target, probability: p, features: x, evidence: e,
-        skipped_reason: e.against, bar_at: new Date(lastClose).toISOString(), due_at: new Date(now + v.params.maxBars * BAR_MS).toISOString(),
+        skipped_reason: unlikely ? UNLIKELY : e.against, bar_at: new Date(lastClose).toISOString(), due_at: new Date(now + v.params.maxBars * BAR_MS).toISOString(),
       }));
     }
   }
@@ -232,6 +260,11 @@ export function onchainProblem(pair) {
   return null;
 }
 
+/** What the on-chain model sees, in the order `STRATEGIES.onchain.features` names it. */
+export const onchainInputs = (pair, { btc = 0, mood = 0, flow = 0 }) =>
+  [pair.change_1h / 100, pair.change_24h / 100, Math.log10(pair.liquidity_usd), pair.buys_1h / (pair.buys_1h + pair.sells_1h || 1), pair.volume_h24 / pair.liquidity_usd, btc / 100, mood, flow]
+    .map((n) => (Number.isFinite(n) ? n : 0));
+
 /** On-chain coins: whatever is moving now, plus the ones users follow. */
 async function scanOnchain(v, evidence, { now, pairOf = pairByAddress, safe = checkToken }) {
   const wanted = new Map();
@@ -249,14 +282,13 @@ async function scanOnchain(v, evidence, { now, pairOf = pairByAddress, safe = ch
     const risks = await safe(chain, address).catch((err) => [err.message]);
     if (risks.length) continue;
     const e = readEvidence(evidence, { symbol: pair.symbol, address }, now);
-    const x = [pair.change_1h / 100, pair.change_24h / 100, Math.log10(pair.liquidity_usd), pair.buys_1h / (pair.buys_1h + pair.sells_1h || 1), pair.volume_h24 / pair.liquidity_usd, btc / 100, e.mood, e.flow]
-      .map((n) => (Number.isFinite(n) ? n : 0));
+    const x = onchainInputs(pair, { btc, mood: e.mood, flow: e.flow });
     const p = await score(v, x);
-    if (p !== null && p < Number(v.threshold)) continue;
+    const unlikely = p !== null && p < Number(v.threshold);
     const { stop, target } = levels(v.strategy, v.params, pair.price_usd);
     opened.push(await open(v, {
       symbol: pair.symbol, chain: pair.chain, token_mint: address, venue: "dex", entry_price: pair.price_usd, stop_loss: stop, take_profit: target,
-      probability: p, features: x, evidence: e, skipped_reason: e.against,
+      probability: p, features: x, evidence: e, skipped_reason: unlikely ? UNLIKELY : e.against,
       bar_at: new Date(Math.floor(now / BAR_MS) * BAR_MS).toISOString(), due_at: new Date(now + v.params.maxBars * BAR_MS).toISOString(),
     }));
   }
@@ -344,10 +376,11 @@ export async function freshPicks(now = Date.now()) {
     .filter((t) => active.has(t.version_id) && !t.skipped_reason && now - Date.parse(t.opened_at) < FRESH_MS);
 }
 
-/** Has blocking purchases on big-money evidence been the right call? */
+/** Were the purchases it turned down worth turning down? */
 async function blockedRecord() {
   const rows = (await findRows("lab_trades", { status: "settled" }, { order: "opened_at.desc", limit: 1000 })).filter((t) => t.skipped_reason);
-  return { trades: rows.length, average: averageOf(rows) };
+  const part = (list) => ({ trades: list.length, average: averageOf(list) });
+  return { evidence: part(rows.filter((t) => t.skipped_reason !== UNLIKELY)), model: part(rows.filter((t) => t.skipped_reason === UNLIKELY)), tips: await refusedTips() };
 }
 
 export async function report() {
@@ -359,8 +392,10 @@ export async function report() {
     findRows("lab_trades", {}, { order: "opened_at.desc", limit: 60 }),
   ]);
   const active = new Set(strategies.map((s) => s.version?.id));
+  const { referee = null, users_trades = 0, at = null } = await brain();
   return {
     strategies,
+    referee: { at, users_trades, has_vote: Boolean(referee?.helps), record: referee?.record ?? null },
     sources,
     blocked,
     last_learned: last?.at ?? null,

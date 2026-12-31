@@ -7,6 +7,7 @@
  * Purchases it blocks are still followed on paper, so the app can check whether
  * blocking them was right.
  */
+import { refereeAgainst, thinCoin } from "./brain.js";
 import { TtlCache } from "../core/cache.js";
 import { findRows } from "../store.js";
 import { listedCoins, moodHistory } from "./bars.js";
@@ -140,14 +141,16 @@ const round = (n) => Number(n.toFixed(3)) || 0;
 export const sizeFor = (e) => Math.max(0.5, Math.min(1, 0.85 + 0.35 * e.flow));
 
 /** A second opinion on someone else's tip. Never throws: no opinion is a fine answer. */
-export async function secondOpinion({ symbol, side, address = null }) {
+export async function secondOpinion({ symbol, side, address = null, entry = null, stop = null, target = null }) {
   try {
     // Someone else's tip is always warned about, whatever the strategies have learned.
     const data = await gather();
     const e = readEvidence({ ...data, record: { ...data.record, ignore: {} } }, { symbol, address });
     const agree = side === "buy" ? e.flow : -e.flow;
-    const against = side === "buy" ? e.against : e.flow >= -AGAINST ? `big traders are mostly buying ${symbol}` : null;
-    return { score: round(agree), against, lines: e.lines };
+    const flowAgainst = side === "buy" ? e.against : e.flow >= -AGAINST ? `big traders are mostly buying ${symbol}` : null;
+    // The exchange lists know listed coins only. An on-chain coin is checked when it is bought.
+    const other = address || flowAgainst ? null : (await thinCoin(symbol)) ?? (await refereeAgainst({ symbol, side, entry, stop, target, mood: e.mood, flow: e.flow, funding: e.funding * 1e4 }).catch(() => null));
+    return { score: round(agree), against: flowAgainst ?? other, lines: e.lines };
   } catch (err) {
     console.warn("[evidence]", err.message);
     return { score: 0, against: null, lines: [] };

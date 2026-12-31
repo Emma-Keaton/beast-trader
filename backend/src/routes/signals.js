@@ -6,6 +6,8 @@ import { recentMovements, sourceHealth } from "../services/marketflow.js";
 import { newSource } from "../services/telegram.js";
 import { executeSignal, ingest, prefsOf, savePrefs } from "../services/signals/pipeline.js";
 import { resolveSource } from "../services/signals/sources.js";
+import { catalogue, pastOf, seedSources, suggestions } from "../services/signals/catalogue.js";
+import { config } from "../config.js";
 import { llmEnabled } from "../services/signals/interpret.js";
 
 export const signalsRouter = Router();
@@ -16,7 +18,14 @@ const perDevice = (max) => rateLimit({ max, key: (req) => req.deviceId });
 const MAX_SOURCES = 25;
 
 signalsRouter.get("/signal-sources", ah(async (req, res) => {
-  res.json(await findRows("signal_sources", { device_id: req.deviceId }));
+  await seedSources(req.deviceId);
+  const [rows, list] = await Promise.all([findRows("signal_sources", { device_id: req.deviceId }), catalogue()]);
+  res.json(rows.map((s) => ({ ...s, past: pastOf(list, s.source_type, s.source_ref) })));
+}));
+
+/** Known sources and how their past calls did, so nobody has to follow one blindly. */
+signalsRouter.get("/source-catalogue", ah(async (_req, res) => {
+  res.json(suggestions(await catalogue()));
 }));
 
 signalsRouter.post("/signal-sources", perDevice(10), ah(async (req, res) => {
@@ -36,8 +45,45 @@ signalsRouter.post("/signal-sources", perDevice(10), ah(async (req, res) => {
 }));
 
 signalsRouter.patch("/signal-sources/:id", ah(async (req, res) => {
-  if (typeof req.body?.is_active !== "boolean") return res.status(400).json({ error: "is_active must be true or false" });
-  const [row] = await updateWhere("signal_sources", { id: req.params.id, device_id: req.deviceId }, { is_active: req.body.is_active });
+  const body = req.body ?? {};
+  const patch = {};
+  if (body.is_active !== undefined) {
+    if (typeof body.is_active !== "boolean") return res.status(400).json({ error: "is_active must be true or false" });
+    patch.is_active = body.is_active;
+  }
+  if (body.source_name !== undefined) {
+    const name = typeof body.source_name === "string" ? body.source_name.trim() : "";
+    if (!name || name.length > 60) return res.status(400).json({ error: "the name must be 1 to 60 characters" });
+    patch.source_name = name;
+  }
+  // Null hands the choice back to the general rules for tips.
+  if (body.auto_trade !== undefined) {
+    if (body.auto_trade !== null && typeof body.auto_trade !== "boolean") return res.status(400).json({ error: "auto_trade must be true, false or null" });
+    patch.auto_trade = body.auto_trade;
+  }
+  if (body.max_position_usd !== undefined) {
+    const n = body.max_position_usd === null ? null : Number(body.max_position_usd);
+    if (n !== null && !(n >= 5 && n <= config.maxOrderUsd)) return res.status(400).json({ error: `the most to spend must be between 5 and ${config.maxOrderUsd}` });
+    patch.max_position_usd = n;
+  }
+  const mine = { id: req.params.id, device_id: req.deviceId };
+  if (body.value !== undefined) {
+    const [now] = await findRows("signal_sources", mine, { limit: 1 });
+    if (!now) return res.status(404).json({ error: "not found" });
+    let to;
+    try {
+      to = await resolveSource(now.source_type, body.value);
+    } catch (err) {
+      return res.status(400).json({ error: err.message });
+    }
+    if (to.ref !== now.source_ref) {
+      if ((await findRows("signal_sources", { device_id: req.deviceId, source_type: now.source_type, source_ref: to.ref }, { limit: 1 })).length) return res.status(409).json({ error: "You already follow that source." });
+      // A different source starts with a clean record, and only its new posts count.
+      Object.assign(patch, { source_ref: to.ref, source_name: patch.source_name ?? to.name, settled_signals: 0, winning_signals: 0, total_pnl_pct: 0, last_error: null, created_at: new Date().toISOString() });
+    }
+  }
+  if (!Object.keys(patch).length) return res.status(400).json({ error: "nothing to change" });
+  const [row] = await updateWhere("signal_sources", mine, patch);
   if (!row) return res.status(404).json({ error: "not found" });
   res.json(row);
 }));

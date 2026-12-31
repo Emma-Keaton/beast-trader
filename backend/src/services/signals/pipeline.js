@@ -16,6 +16,7 @@ import { capabilities } from "../capabilities.js";
 import { buildProposal } from "../assisted.js";
 import { profileFor } from "../../ml/chains.js";
 import { secondOpinion } from "../evidence.js";
+import { catalogue, pastOf } from "./catalogue.js";
 import { interpret } from "./interpret.js";
 
 /** A call older than this describes a market that has moved on. */
@@ -31,6 +32,8 @@ export const DEFAULT_PREFS = {
   notify_whales: true,
   notify_trades: true,
   notify_daily: true,
+  /** Finished trades, without a name on them, help train the shared AI. */
+  share_results: true,
 };
 
 export const prefsOf = (settings) => ({ ...DEFAULT_PREFS, ...(settings?.signals ?? {}) });
@@ -38,7 +41,7 @@ export const prefsOf = (settings) => ({ ...DEFAULT_PREFS, ...(settings?.signals 
 /** Validate and store preferences. Returns `{ error }` or `{ prefs }`. */
 export async function savePrefs(deviceId, input) {
   const next = {};
-  for (const k of ["auto_trade", "notify_signals", "notify_whales", "notify_trades", "notify_daily"]) {
+  for (const k of ["auto_trade", "notify_signals", "notify_whales", "notify_trades", "notify_daily", "share_results"]) {
     if (input?.[k] === undefined) continue;
     if (typeof input[k] !== "boolean") return { error: `${k} must be true or false` };
     next[k] = input[k];
@@ -57,8 +60,10 @@ export async function savePrefs(deviceId, input) {
  * weighted as if ten neutral outcomes had already happened so that two lucky
  * calls do not make a source look proven.
  */
-export function sourceTrust(source) {
+export function sourceTrust(source, past = null) {
   if (!source) return 0.5;
+  // A source whose last year lost money has to earn trust here before its tips are bought.
+  if (past?.verdict === "loses" && !(source.settled_signals >= 10 && Number(source.total_pnl_pct) > 0)) return 0.3;
   const trust = (source.winning_signals + 5) / (source.settled_signals + 10);
   return Number((Number(source.total_pnl_pct) < 0 ? Math.min(trust, 0.45) : trust).toFixed(3));
 }
@@ -86,9 +91,10 @@ export async function ingest(msg, deps = {}) {
   const actionable = structured.kind === "trade" && structured.symbol && structured.side;
   // How clear the message is, how good its sender has been, and whether the big
   // money agrees. The last can move confidence by a tenth either way.
+  const past = source ? pastOf(await catalogue(), source.source_type, source.source_ref) : null;
   const opinion = actionable ? await (deps.opinion ?? opinionInTime)(structured) : null;
   if (opinion) structured.opinion = opinion;
-  const base = 0.5 * structured.clarity + 0.5 * sourceTrust(source);
+  const base = 0.5 * structured.clarity + 0.5 * sourceTrust(source, past);
   const confidence = Number(Math.max(0, Math.min(1, base + 0.1 * (opinion?.score ?? 0))).toFixed(3));
 
   const signal = await insertRow("ai_signals", {
@@ -106,9 +112,11 @@ export async function ingest(msg, deps = {}) {
     status_reason: actionable ? null : structured.kind === "trade" ? `could not read: ${structured.missing.join(", ")}` : "not a trade",
     latency_ms: Math.round(performance.now() - started),
     posted_at: postedAt,
+    judged: false,
   });
 
-  if (!actionable || !autoExecute || !prefs.auto_trade) return { signal };
+  // A rule set for this source comes before the general one.
+  if (!actionable || !autoExecute || !(source?.auto_trade ?? prefs.auto_trade)) return { signal };
   if (confidence < prefs.min_confidence) return { signal, reason: "below your confidence setting" };
   if (opinion?.against) {
     const reason = `skipped: ${opinion.against}`;
@@ -124,7 +132,7 @@ export async function ingest(msg, deps = {}) {
 /** A second opinion is worth a moment, never a missed trade. */
 const OPINION_MS = 1500;
 const opinionInTime = (s) =>
-  Promise.race([secondOpinion({ symbol: s.symbol, side: s.side, address: s.address ?? null }), new Promise((r) => setTimeout(() => r(null), OPINION_MS))]);
+  Promise.race([secondOpinion({ symbol: s.symbol, side: s.side, address: s.address ?? null, entry: s.entry[0] ?? null, stop: s.stop_loss, target: s.take_profits[0] ?? null }), new Promise((r) => setTimeout(() => r(null), OPINION_MS))]);
 
 /** Is the market still where the signal said it was? */
 export function stillValid(s, price) {
@@ -189,7 +197,7 @@ export async function executeSignal(deviceId, signal, opts = {}) {
         model: "signal",
         basis: "signal",
       },
-      { ...settings, trading_mode: mode, max_order_usd: Math.min(prefs.max_position_usd, settings?.max_order_usd ?? Infinity) },
+      { ...settings, trading_mode: mode, max_order_usd: Math.min(Number(source?.max_position_usd) || prefs.max_position_usd, settings?.max_order_usd ?? Infinity) },
     );
     if (!plan) return finish("blocked", "the order would be too small");
     Object.assign(plan, { signal_id: claimed.id, source_id: claimed.source_id ?? null });

@@ -23,12 +23,31 @@
 
 ## From a tip to an order
 
-1. Messages arrive from followed channels, feeds and the bot.
+1. Messages arrive from followed channels and the bot.
 2. Each is turned into the same shape: coin, buy or sell, entry, stop loss, targets. Clear
    tips are read by rules. Ordinary sentences go to a language model, if one is set up.
+   Posts celebrating an old call ("Target 1 hit!") are recognised and never traded.
 3. The price is checked against the market. A tip that is far off, old or unclear is not traded.
 4. What the big traders are doing is added. If they are mostly doing the opposite, the trade is skipped.
+   So is a tip for a coin that is hardly traded.
 5. The result is stored ready to use, so placing the order needs no further thinking.
+
+### Which sources to trust
+
+- `services/signals/verify.js` replays a year of a channel's posts: buy at the first hourly
+  price after each post, out at its stop, first target or after three days, less costs.
+- A source **passes** with at least 30 calls on 20 days, a profit in both the first eight
+  months and the last four, and 90% certainty. Only then is it added for new users.
+- **None passes today** ([results](research.md)), so new users start with an empty list and
+  see the checked sources with their results. One that lost money starts with little trust.
+- The weekly training checks all of them again, and any public channel a user added.
+- Each user can add, rename, change, pause and remove sources. For each one they can choose
+  whether it trades by itself and how much it may spend.
+- **Only public Telegram channels** can be followed, and the app checks that it can read one before
+  adding it. X has no free way to read posts, StockTwits refuses automated readers, and no news
+  source made money, so none of them is offered.
+- A memecoin call such as "i just aped $COIN" counts when it carries the coin's contract address,
+  and is priced by that address. Free history for those goes back six months.
 
 ## The strategies
 
@@ -45,18 +64,41 @@ round trip on an exchange, 1.5% on-chain.
 
 ## How the AI learns
 
-The `improve` job runs every six hours. Nobody has to start it.
+Two jobs do this. Nobody has to start them.
 
-1. Each strategy is tested on about 500 days of 4-hour prices for 18 coins. The last quarter
-   is never used for training before it is scored. On-chain coins have no such history, so
-   that strategy is judged on practice trades only.
+- **Every week, on GitHub:** the full training, on every coin.
+- **Every six hours, in the app (`improve`):** decides trials, updates how much each source
+  counts, and judges old tips. It also builds the first versions, from about 500 days of 18
+  coins, and takes over the building if the weekly training has not run for 15 days.
+
+1. Each strategy is tested on past 4-hour prices. The first half of the period picks the rule
+   and trains the model, the next quarter decides whether the model helps, and the last
+   quarter is only measured.
 2. It then trades on paper. Every trade stores what the AI saw and what each source said.
+   Trades that the model or the evidence refuses are stored and followed to the end as well,
+   and so are tips that nobody traded. That shows whether saying no was right.
 3. After at least 7 days and 10 new results, or 21 days, a new version is trained on past
-   prices plus those trades. Practice trades count three times.
+   prices plus those trades. Practice trades count at least three times each, and up to a
+   fifth as much as all of history.
 4. The new version trades on paper beside the old one. It takes over only after at least 20
    trades, with a profit, and a better average over the same period. It is dropped
    after 45 days, or after 40 trades without a profit.
 5. Sources that were right count for more, and wrong ones for less, once 30 cases exist.
+
+### Learning from everybody's trades
+
+The strategies' models only see their own purchases. One more model, the **referee**
+(`ml/lab/referee.js`), learns from everything together: strategy trades, tips, trades placed by
+hand, practice and real money.
+
+- On-chain trades teach the on-chain strategy instead, because their prices are described differently.
+- Copies of a strategy's purchase count once. A thousand copies are one decision.
+- A lesson holds the coin, time, direction, prices and result. Never the user, balance or size.
+  Users can opt out on the AI page.
+- It may warn against a tip only while refusing has been shown to help, on later trades it did
+  not learn from, with 90% certainty. Until then it watches.
+- Real purchases also show what trading truly costs. After 20 of them, any extra cost is used
+  when testing strategies.
 
 A strategy is marked **Proven** after 30 trades (60 without price history) over 14 days, with
 profits at least 1.1 times losses, a worst fall under 25%, and 90% certainty that the average
@@ -64,10 +106,29 @@ trade makes money.
 
 To train a model with your own tools, in `backend/`:
 
-    npm run model:export -- dip rows.csv
+    npm run train:weekly -- --check --trades trades    # every coin, one CSV per strategy
+    npm run model:export -- dip rows.csv               # only the 18 coins
     npm run model:import -- dip model.onnx
 
 An imported model has to win the same trial.
+
+### The price history
+
+- **Every coin Gate.io has listed against USDT since January 2020**, from its free public
+  archive, with what futures traders were paying. `npm run dataset` in `backend/` downloads it.
+- **Coins that failed are included**, LUNA and others, as far as their names are known. A test
+  on survivors only makes every strategy look good.
+- Left out: dollar coins, wrapped coins and tokens that multiply a price by 3 or 5.
+- A coin counts only while it trades at least $50,000 every four hours. Thinner coins are
+  charged more for a round trip: 0.3%, 0.5% or 0.8%.
+- Nothing is traded across a pause of over a day or a sudden threefold jump, which means the
+  token was swapped or relisted.
+- Coins move together, so results are averaged per day before asking whether they are luck.
+- **Two gaps.** There is no history of large trades, so that input stays off until there are
+  60 practice trades. On-chain coins have no complete archive: their history is made from the
+  readings the app stores, and starts the day the app goes live.
+
+The app still buys only the 18 coins in `LAB_SYMBOLS`. The others are for learning.
 
 ### What is kept
 
@@ -75,11 +136,18 @@ An imported model has to win the same trial.
 |---|---|---|
 | `lab_trades` | every strategy trade: what the AI saw, the evidence, the result | 1 year |
 | `strategy_versions` | every version of every strategy | always |
-| `dex_snapshots` | on-chain pools every 10 minutes, for future training | 90 days |
+| `dex_snapshots` | on-chain pools every 10 minutes; the weekly training reads them | 14 days |
 | `whale_flows` | large wallet transfers | 30 days |
 | `raw_signals` | tips as they arrived | 30 days |
 | `money_movements` | large trades | 7 days |
 | `paper_calls`, `orders` | predictions, and trades that users made | always |
+
+The weekly training keeps larger files in a private Supabase storage space named `training`:
+one price file per month, the on-chain replays, and for each run the new versions with the
+practice trades they learned from.
+
+The app reads one small file from there, `brain.json.gz`, once an hour: how much each coin is
+traded, the referee, and the results of every source. Without it the app works as before.
 
 ## Safety
 
