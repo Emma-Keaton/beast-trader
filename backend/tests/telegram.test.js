@@ -35,7 +35,8 @@ test("/start opens the Mini App and registers the user for alerts", async () => 
 
 test("setup registers the webhook with its secret, the commands and the app button", async () => {
   assert.equal((await setupBot()).ok, true);
-  assert.deepEqual(sent.map((s) => s.method), ["setWebhook", "setMyCommands", "setChatMenuButton", "setMyCommands", "getMe"]);
+  assert.deepEqual(sent.map((s) => s.method), ["getWebhookInfo", "setWebhook", "setMyCommands", "setChatMenuButton", "setMyCommands", "getMe"]);
+  sent.shift();
   assert.ok(!sent[1].commands.some((c) => ["admin", "kill"].includes(c.command)), "other people are not shown the admin commands");
   assert.deepEqual(sent[3].scope, { type: "chat", chat_id: 1 });
   assert.equal(sent[3].commands[0].command, "admin");
@@ -55,7 +56,7 @@ test("the admin's Start still answers when Telegram refuses to list the commands
 test("every advertised command answers", async () => {
   await setupBot();
   const id = uid();
-  for (const { command } of sent[1].commands.filter((c) => !["analyze", "scan"].includes(c.command))) {
+  for (const { command } of sent[2].commands.filter((c) => !["analyze", "scan"].includes(c.command))) {
     assert.doesNotMatch((await say(id, `/${command}`)).text, /don't know that command/, command);
   }
   assert.match((await say(id, "/admin")).text, /don't know that command/);

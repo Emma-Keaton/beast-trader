@@ -134,13 +134,16 @@ export async function setupBot() {
   const missing = [!botToken && "BOT_TOKEN", !webhookSecret && "TELEGRAM_WEBHOOK_SECRET", !config.publicUrl && "PUBLIC_URL", !webAppUrl && "WEB_APP_URL"].filter(Boolean);
   if (missing.length) return { ok: false, missing };
   const webhook = `${config.publicUrl}/api/telegram/webhook`;
+  // Read before it is reset below: this is Telegram's own record of whether messages were getting here.
+  const was = (await callTelegram("getWebhookInfo", {}).catch(() => null))?.result ?? {};
+  const before = { url: was.url ?? null, waiting: was.pending_update_count ?? null, error: was.last_error_message ?? null, error_at: was.last_error_date ? new Date(was.last_error_date * 1000).toISOString() : null };
   await callTelegram("setWebhook", { url: webhook, secret_token: webhookSecret, allowed_updates: ["message", "channel_post", "callback_query"] });
   await callTelegram("setMyCommands", { commands: BOT_COMMANDS });
   await callTelegram("setChatMenuButton", { menu_button: { type: "web_app", text: "Open app", web_app: { url: webAppUrl } } });
   await Promise.all(config.telegram.adminIds.map(showAdminCommands));
   // Only BotFather can switch the main app on. With it, links and the bot's profile open the app without a chat.
   const me = (await callTelegram("getMe", {}).catch(() => null))?.result;
-  return { ok: true, webhook, app: webAppUrl, main_app: Boolean(me?.has_main_web_app) };
+  return { ok: true, webhook, app: webAppUrl, main_app: Boolean(me?.has_main_web_app), bot: me?.username ?? null, before };
 }
 
 /** List the admin commands in the admin's own chat only. Telegram refuses until they have pressed Start. */
