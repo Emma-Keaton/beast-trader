@@ -5,7 +5,7 @@
   "functions": {
     "api/index.js": {
       "maxDuration": 300,
-      "includeFiles": "data/models/**"
+      "includeFiles": "{data/models/**,node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.{mjs,wasm}}"
     }
   },
   "rewrites": [{ "source": "/(.*)", "destination": "/api" }]

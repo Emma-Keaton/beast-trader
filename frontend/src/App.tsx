@@ -1,44 +1,79 @@
-import { useEffect, useState } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { useEffect } from "react";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Tour, Welcome } from "./components/Onboarding";
 import { Layout } from "./components/Layout";
 import { ToastProvider } from "./components/Toast";
 import { LogoSync } from "./components/ui";
-import { api, type DeviceSettings } from "./lib/api";
-import { shortAddr } from "./lib/format";
-import Dashboard from "./pages/Dashboard";
+import { AppStateProvider } from "./lib/state";
+import { useTelegramFrame } from "./lib/telegram";
+import Home from "./pages/Home";
 import Markets from "./pages/Markets";
-import Watchlist from "./pages/Watchlist";
-import Signals from "./pages/Signals";
-import Radar from "./pages/Radar";
-import SettingsPage from "./pages/Settings";
+import Following, { DiscoverLayout } from "./pages/Following";
+import Moves from "./pages/Moves";
+import Strategies, { AiLayout } from "./pages/Strategies";
+import Tips from "./pages/Tips";
 import ProposalsPage from "./pages/Proposals";
+import { FinishedTrades, OpenTrades, TradesLayout } from "./pages/Trades";
+import Account from "./pages/account/Account";
+import AppSettings from "./pages/account/AppSettings";
+import Exchanges from "./pages/account/Exchanges";
+import HelpPage from "./pages/account/HelpPage";
+import Rules from "./pages/account/Rules";
+import WalletPage from "./pages/Wallet";
+
+/** Where pages used to live. Old links in bot messages still open the right one. */
+const MOVED = {
+  "/markets": "/discover",
+  "/watchlist": "/discover/following",
+  "/signals": "/trades/open",
+  "/radar": "/ai/tips",
+  "/proposals": "/trades",
+  "/wallet": "/account/wallet",
+  "/settings": "/account",
+};
 
 export default function App() {
-  const [settings, setSettings] = useState<DeviceSettings | null>(null);
-
+  useTelegramFrame();
+  const { pathname } = useLocation();
   useEffect(() => {
-    api.settings().then(setSettings).catch(() => setSettings({}));
-  }, []);
-
-  const walletLabel = settings?.wallet_address
-    ? `${shortAddr(settings.wallet_address)} · ${settings.wallet_chain || "evm"}`
-    : undefined;
+    // Braces matter: newer browsers return a promise here, which React would try to run as clean-up.
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }, [pathname]);
 
   return (
     <ToastProvider>
-      <LogoSync />
-      <Layout walletLabel={walletLabel}>
-        <Routes>
-          <Route path="/" element={<Dashboard />} />
-          <Route path="/markets" element={<Markets />} />
-          <Route path="/watchlist" element={<Watchlist />} />
-          <Route path="/signals" element={<Signals />} />
-          <Route path="/radar" element={<Radar />} />
-          <Route path="/proposals" element={<ProposalsPage />} />
-          <Route path="/settings" element={<SettingsPage onSaved={setSettings} />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </Layout>
+      <AppStateProvider>
+        <LogoSync />
+        <Welcome />
+        <Layout>
+          <Routes>
+            <Route path="/" element={<Home />} />
+            <Route path="/discover" element={<DiscoverLayout />}>
+              <Route index element={<Markets />} />
+              <Route path="following" element={<Following />} />
+              <Route path="moves" element={<Moves />} />
+            </Route>
+            <Route path="/ai" element={<AiLayout />}>
+              <Route index element={<Strategies />} />
+              <Route path="tips" element={<Tips />} />
+            </Route>
+            <Route path="/trades" element={<TradesLayout />}>
+              <Route index element={<ProposalsPage />} />
+              <Route path="open" element={<OpenTrades />} />
+              <Route path="finished" element={<FinishedTrades />} />
+            </Route>
+            <Route path="/account" element={<Account />} />
+            <Route path="/account/wallet" element={<WalletPage />} />
+            <Route path="/account/exchanges" element={<Exchanges />} />
+            <Route path="/account/rules" element={<Rules />} />
+            <Route path="/account/app" element={<AppSettings />} />
+            <Route path="/account/help" element={<HelpPage />} />
+            {Object.entries(MOVED).map(([from, to]) => <Route key={from} path={from} element={<Navigate to={to} replace />} />)}
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </Layout>
+        <Tour />
+      </AppStateProvider>
     </ToastProvider>
   );
 }

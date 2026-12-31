@@ -1,13 +1,13 @@
 import { config } from "../config.js";
-import { canAutoTrade } from "../ml/registry.js";
+import { alertSettled } from "./tradealerts.js";
 import { sizePosition } from "../ml/sizing.js";
 import { checkPrerequisites, describeFailures } from "./gate.js";
 import { placeOrder, tradingPair } from "./exchange.js";
 import { capabilities } from "./capabilities.js";
 import { chainBreaker } from "../ml/chains.js";
-import { persistBreakers } from "./safety.js";
+import { executeOnchain } from "./onchain/trade.js";
 import { resolveHorizonMs } from "../ml/paper.js";
-import { findRows, getSettings, insertRow, listCollection, updateRow } from "../store.js";
+import { findRows, getSettings, insertRow, listCollection, updateRow, updateWhere } from "../store.js";
 
 /**
  * Deployment-level switch for real-money execution.
@@ -33,12 +33,9 @@ export function liveTradingEnabled() {
  * the full loop research -> prediction -> plan -> execute -> log runs with
  * zero capital at risk.
  *
- * Live mode hooks (documented, not auto-called until keys + wallet signing
- * are configured per device):
- *   - CEX  : Binance/COINBASE signed REST call using the device's encrypted
- *            api_key/secret from device_settings (store.decryptSecret).
- *   - DEX  : Solana via Jupiter /swap + wallet signature (client-side),
- *            EVM via WalletConnect sessions.
+ * Live mode, once a device has passed the readiness checks:
+ *   - CEX  : signed REST call using the device's encrypted exchange key.
+ *   - DEX  : a swap from the user's trading wallet (`onchain/trade.js`).
  */
 
 // How long a filled paper order is held before it is marked to market.
@@ -60,7 +57,7 @@ export async function liveRisk(deviceId, now = Date.now()) {
   let exposureUsd = 0;
   let pnlToday = 0;
   for (const o of orders) {
-    if (["filled_live", "submitted_live", "submitting"].includes(o.status)) exposureUsd += Number(o.notional_usd) || 0;
+    if (["filled_live", "submitted_live", "submitting", "closing"].includes(o.status)) exposureUsd += Number(o.notional_usd) || 0;
     if (o.status === "settled" && String(o.settled_at).startsWith(today)) pnlToday += Number(o.pnl_usd) || 0;
   }
   return { exposureUsd, realisedLossTodayUsd: Math.min(0, pnlToday) };
@@ -99,6 +96,8 @@ export function planOrder(snapshot, prediction, risk) {
     symbol: snapshot.symbol,
     chain: snapshot.chain || "coingecko",
     venue: snapshot.source === "dexscreener" ? "dex" : "cex",
+    // Which coin exactly. Any number of tokens can share a ticker.
+    token_mint: snapshot.source === "dexscreener" ? (snapshot.address ?? null) : null,
     side,
     qty,
     notional_usd: notional,
@@ -164,15 +163,17 @@ export async function executeOrder(deviceId, plan, opts = {}) {
     }
     const refuse = (note) => insertRow("orders", { device_id: deviceId, ...plan, status: "blocked", note });
 
-    // A DEX token shares its ticker with unrelated coins on exchanges. Sending it
-    // to one would buy the wrong asset, so it only ever trades by wallet signature.
-    if (plan.venue === "dex") return refuse("on-chain tokens trade through a wallet signature, not an exchange key");
-
     const settings = (await getSettings(deviceId)) ?? {};
-    if (!capabilities(settings).canSignServerSide && !opts.confirmedByUser) {
+    if (!capabilities(settings).isAutonomous && !opts.confirmedByUser) {
       return refuse("this account confirms each trade, and nobody confirmed this one");
     }
     const exchangeId = plan.exchange_id ?? settings.exchange_id ?? config.exchangeId;
+
+    // A DEX token shares its ticker with unrelated coins on exchanges, so it only
+    // ever trades by contract address, from the trading wallet.
+    const onchain = plan.venue === "dex";
+    // Selling what is held lowers the risk, so the exposure limits do not apply.
+    const risk = onchain && plan.side === "SELL" ? {} : await liveRisk(deviceId);
 
     // Gate 2: the single chokepoint every order must pass.
     const gate = await checkPrerequisites({
@@ -185,11 +186,25 @@ export async function executeOrder(deviceId, plan, opts = {}) {
       modelBasis: opts.confirmedByUser ? "manual" : plan.model_basis,
       confidence: opts.confirmedByUser ? undefined : plan.confidence,
       source: opts.source,
-      ...(await liveRisk(deviceId)),
+      strategy: plan.strategy,
+      venue: plan.venue,
+      chain: plan.chain,
+      breakerOverride: chainBreaker(onchain ? plan.chain : "cex"),
+      ...risk,
     });
     // Booked, not dropped: an order the user can see and understand is far
     // more useful than a silent no-op when something blocks trading.
     if (!gate.allowed) return refuse(`trade gate refused: ${describeFailures(gate)}`);
+
+    if (onchain) return executeOnchain(deviceId, plan, { settings, confirmed: Boolean(opts.confirmedByUser), refuse });
+
+    // Only coins the app bought are its to sell. The rest belong to the user.
+    if (plan.side === "SELL") {
+      const { closeOnExchange, heldOnExchange } = await import("./exchangePositions.js");
+      let last = null;
+      for (const o of await heldOnExchange(deviceId, plan.symbol)) last = (await closeOnExchange(o, plan.limit_price, opts.confirmedByUser ? "you chose to sell" : "a signal said to sell")) ?? last;
+      return last ?? refuse("the app only sells coins it bought for you, and it holds none of this one");
+    }
 
     // Gate 4: which network. An explicit option wins; otherwise follow config.
     const testnet = opts.testnet !== undefined ? Boolean(opts.testnet) : config.network !== "mainnet";
@@ -247,7 +262,8 @@ export async function executeOrder(deviceId, plan, opts = {}) {
       patch.filled_price = result.price;
       patch.notional_usd = Number((result.filled * result.price).toFixed(2));
       patch.filled_at = new Date().toISOString();
-      patch.due_at = new Date(Date.now() + resolveHorizonMs(plan.model_basis)).toISOString();
+      // A trade the user placed by hand is theirs to end; stops still apply.
+      patch.due_at = plan.model_basis === "manual" ? null : (plan.due_at ?? new Date(Date.now() + resolveHorizonMs(plan.model_basis)).toISOString());
     }
     await updateRow("orders", row.id, patch);
     return { ...row, ...patch };
@@ -256,7 +272,7 @@ export async function executeOrder(deviceId, plan, opts = {}) {
   const fillPrice = plan.limit_price;
   // When this position is marked to market. Without it the order is a display
   // row forever — no outcome, so nothing to train on, and no realised P&L.
-  const dueAt = new Date(Date.now() + (plan.horizon_ms ?? ORDER_HORIZON_MS)).toISOString();
+  const dueAt = plan.due_at ?? new Date(Date.now() + ORDER_HORIZON_MS).toISOString();
   return insertRow("orders", {
     device_id: deviceId,
     ...plan,
@@ -296,6 +312,9 @@ export async function settleOrders(deviceId, pricesFn) {
     // Parked live orders have no fill and no position; there is nothing to mark.
     if (!String(o.status ?? "").startsWith("filled_")) continue;
     if (o.settled_at) continue;
+    // A real position ends with a real sale: `managePositions` on-chain and
+    // `manageExchangePositions` on an exchange.
+    if (o.mode === "live") continue;
     if (!o.due_at || new Date(o.due_at).getTime() > now) continue;
     const entry = Number(o.filled_price ?? o.limit_price);
     if (!Number.isFinite(entry) || entry <= 0) continue;
@@ -303,35 +322,43 @@ export async function settleOrders(deviceId, pricesFn) {
     const exit = await pricesFn(o.symbol);
     if (!exit) continue;
 
-    const dir = o.side === "BUY" ? 1 : -1;
-    // Same 0.1% taker fee a real venue charges, so a settled order and a settled
-    // paper call are measured on identical terms and can share a training set.
-    const net = dir * (exit / entry - 1) - 0.002;
-    const pnlUsd = Number.isFinite(o.notional_usd) ? o.notional_usd * net : 0;
-
     try {
-      await updateRow("orders", o.id, {
-        status: "settled",
-        exit_price: exit,
-        pnl_pct: Number(net.toFixed(6)),
-        pnl_usd: Number(pnlUsd.toFixed(6)),
-        settled_at: new Date().toISOString(),
-      });
-      settled++;
-      // The chain breakers were checked on every order but never told about one.
-      chainBreaker(o.venue === "dex" ? o.chain : "cex").recordTrade(net);
-      if (o.source_id) await creditSource(o.source_id, net);
+      if (await settleOrder(o, exit)) settled++;
     } catch (err) {
       // One failed write must not abort the sweep; retried on the next tick.
       console.warn("[executor] settle persist failed:", err.message);
     }
   }
-  if (settled) await persistBreakers().catch((err) => console.warn("[executor] breaker state not saved:", err.message));
   return settled;
 }
 
+/**
+ * Close one practice trade at a price. The status change is the claim, so two
+ * jobs reaching the same trade record it once.
+ * @returns whether this call was the one that closed it
+ */
+export async function settleOrder(o, exit, { why = null, cost = 0.002 } = {}) {
+  const dir = o.side === "BUY" ? 1 : -1;
+  const net = dir * (exit / Number(o.filled_price ?? o.limit_price) - 1) - cost;
+  const result = {
+    status: "settled",
+    exit_price: exit,
+    pnl_pct: Number(net.toFixed(6)),
+    pnl_usd: Number(((Number(o.notional_usd) || 0) * net).toFixed(6)),
+    settled_at: new Date().toISOString(),
+    ...(why ? { note: `closed: ${why}` } : {}),
+  };
+  const [mine] = await updateWhere("orders", { id: o.id, status: o.status }, result);
+  if (!mine) return false;
+  // The safety stop is not told: it is shared by everyone, and one person's
+  // practice losses must never halt another person's live trading.
+  if (o.source_id) await creditSource(o.source_id, net);
+  await alertSettled(o.device_id, { ...o, ...result });
+  return true;
+}
+
 /** Add one settled result to a signal source's track record. */
-async function creditSource(sourceId, net) {
+export async function creditSource(sourceId, net) {
   const [src] = await findRows("signal_sources", { id: sourceId }, { limit: 1 });
   if (!src) return;
   await updateRow("signal_sources", sourceId, {
@@ -341,51 +368,3 @@ async function creditSource(sourceId, net) {
   });
 }
 
-/**
- * Auto-trade on the user's own watchlist: confident signal + autopilot on.
- *
- * This previously called `executeOrder` directly. It checked model promotion
- * and a confidence threshold, but **not** the circuit breaker, the per-order
- * cap, exposure, or the daily loss limit — so the poller's path around the gate
- * was the weakest link in the whole safety chain, and a poller running
- * unattended is exactly the case where that matters.
- *
- * It now routes through `checkPrerequisites` like every other order path. The
- * extra checks are cheap, and a watchlist trade gets no special exemption from
- * the limits that a manual trade has to respect.
- */
-export async function maybeAutoTrade(deviceId, snapshot, prediction, settings) {
-  // A model that has not passed its promotion gate never places a trade on its
-  // own, however confident it sounds. This remains the first and most important
-  // rule, and it is now also enforced inside the gate below.
-  if (prediction.basis === "model" && !canAutoTrade()) return null;
-
-  const min = settings?.auto_trade_min_confidence ?? config.autoTradeMinConfidence;
-  if (!settings?.autopilot || prediction.confidence < min) return null;
-  const recent = await listCollection("orders", deviceId, "created_at.desc");
-  const since = Date.now() - 6 * 3600_000;
-  if (recent.some((o) => o.symbol === snapshot.symbol && new Date(o.created_at) > since)) return null; // 1 order / symbol / 6h
-
-  const plan = planOrder(snapshot, prediction, settings);
-  if (!plan) return null;
-
-  const mode = settings?.trading_mode === "live" ? "live" : "paper";
-  // Confirm-each-trade accounts get proposals from the sweep, not orders here.
-  if (mode === "live" && !capabilities(settings).canSignServerSide) return null;
-  const gate = await checkPrerequisites({
-    deviceId,
-    symbol: tradingPair(plan.symbol),
-    side: plan.side === "BUY" ? "buy" : "sell",
-    notionalUsd: plan.notional_usd,
-    intent: mode,
-    exchangeId: settings?.exchange_id ?? config.exchangeId,
-    modelBasis: prediction.basis,
-  });
-  if (!gate.allowed) {
-    // Logged, not silent: a watchlist that stops trading should say why.
-    console.warn(`[executor] auto-trade blocked for ${plan.symbol}: ${gate.failures.map((f) => f.name).join(", ")}`);
-    return null;
-  }
-
-  return executeOrder(deviceId, plan);
-}

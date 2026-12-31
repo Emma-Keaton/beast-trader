@@ -13,15 +13,22 @@
     "check": "npm run lint && npm test",
     "lint": "oxlint src scripts tests api",
     "train": "node scripts/train.js",
-    "collect": "node scripts/intraday-collect.js"
+    "collect": "node scripts/intraday-collect.js",
+    "model:export": "node --env-file-if-exists=.env scripts/model.js export",
+    "model:import": "node --env-file-if-exists=.env scripts/model.js import",
+    "privy:setup": "node --env-file-if-exists=.env scripts/privy-setup.js"
   },
   "dependencies": {
     "ccxt": "^4.5.84",
     "cors": "^2.8.5",
     "express": "^4.21.2",
-    "jsonwebtoken": "^9.0.2"
+    "jsonwebtoken": "^9.0.2",
+    "onnxruntime-web": "^1.31.1"
   },
   "engines": {
     "node": ">=22"
+  },
+  "overrides": {
+    "ws": "^8.23.4"
   }
 }

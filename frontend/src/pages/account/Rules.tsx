@@ -1,0 +1,155 @@
+import { useEffect, useState } from "react";
+import { Check, Minus } from "lucide-react";
+import { api, type DeviceSettings, type RiskResult } from "../../lib/api";
+import { useAppState } from "../../lib/state";
+import { Choice, PageHead } from "../../components/Section";
+import { Help } from "../../components/Guide";
+import { useToast } from "../../components/Toast";
+import { Card, ConfirmModal, SkeletonRows } from "../../components/ui";
+
+type Readiness = Awaited<ReturnType<typeof api.liveReadiness>>;
+
+function Checks({ readiness }: { readiness: Readiness }) {
+  return (
+    <ul className="space-y-2 text-sm">
+      {readiness.checks.map((c) => (
+        <li key={c.name} className="flex items-start gap-2">
+          {c.passed ? <Check size={16} className="mt-0.5 shrink-0 text-green-500" aria-label="Done" /> : <Minus size={16} className="mt-0.5 shrink-0 text-amber-500" aria-label="Still needed" />}
+          <span className="first-letter:uppercase">{c.detail}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Practice or real money, who decides, and how much is at stake. Each change is saved at once. */
+export default function Rules() {
+  const toast = useToast();
+  const { refresh } = useAppState();
+  const [s, setS] = useState<DeviceSettings | null>(null);
+  const [risk, setRisk] = useState<RiskResult | null>(null);
+  const [level, setLevel] = useState(50);
+  const [ready, setReady] = useState<Readiness | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const check = () => api.liveReadiness().then(setReady).catch(() => {});
+  useEffect(() => {
+    Promise.all([api.settings(), api.currentRisk()]).then(([v, r]) => { setS(v); setRisk(r); setLevel(r.profile.position); }).catch((e: Error) => setError(e.message));
+    void check();
+  }, []);
+
+  async function run(fn: () => Promise<void>) {
+    setBusy(true);
+    try {
+      await fn();
+    } catch (e) {
+      toast("error", (e as Error).message);
+    } finally {
+      setBusy(false);
+      void refresh();
+      void check();
+    }
+  }
+
+  const live = s?.trading_mode === "live";
+  const saveRisk = () => {
+    if (risk?.chosen !== false && level === risk?.profile.position) return;
+    void run(async () => setRisk({ ...(await api.risk(level)), chosen: true }));
+  };
+  // Going back to practice never needs a second question.
+  const toPractice = () => run(async () => {
+    await api.setTradingMode("paper");
+    setS((p) => ({ ...p, trading_mode: "paper" }));
+    toast("success", "You are using practice money again");
+  });
+
+  return (
+    <div className="animate-fade-up max-w-3xl space-y-5">
+      <PageHead id="rules" back={{ to: "/account", label: "Account" }} title="Trading rules" />
+      {error && <p role="alert" className="rounded-control bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">{error}</p>}
+      {!s || !risk ? (error ? null : <SkeletonRows n={4} />) : (
+        <>
+          <Card className="space-y-4 p-5">
+            <Choice
+              legend="Which money?"
+              value={live ? "live" : "paper"}
+              disabled={busy}
+              onChange={(v) => {
+                if (v === "paper") void toPractice();
+                else if (ready?.ready) setAsking(true);
+                else toast("info", ready ? "Finish the open steps below first" : "Still checking. Try again in a moment.");
+              }}
+              options={[
+                { value: "paper", title: "Practice money", hint: "Real prices, pretend money. Good for testing a tip source, even after you have gone live." },
+                { value: "live", title: "Real money", hint: "Places real orders on your exchange or trading wallet." },
+              ]}
+            />
+            {live && <p className="text-sm text-slate-600 dark:text-slate-300">Switching to practice doesn't sell what you hold. Beast stops watching those coins until you switch back, so sell them first if you want to be out.</p>}
+            {!live && ready && !ready.ready && (
+              <div className="rounded-control border border-slate-200 p-4 dark:border-slate-700">
+                <p className="mb-2 text-sm font-semibold">Real money is locked until all of these are done</p>
+                <Checks readiness={ready} />
+              </div>
+            )}
+          </Card>
+
+          <Card className="p-5">
+            <Choice
+              legend="With real money, who decides?"
+              value={s.trade_authority ?? "approve"}
+              disabled={busy}
+              onChange={(v) => void run(async () => setS(await api.saveSettings({ trade_authority: v })))}
+              options={[
+                { value: "approve", title: "Ask me first", hint: "You confirm every purchase. A good way to start." },
+                { value: "auto", title: "Trade by itself", hint: "Beast buys and sells alone, inside your limits." },
+              ]}
+            />
+            <Help topic="live" label="Compare these" />
+          </Card>
+
+          <Card className="p-5">
+            <h2 id="risk-label" className="font-display font-bold">How much risk?</h2>
+            <input type="range" min={0} max={100} step={5} value={level} disabled={busy} aria-labelledby="risk-label" aria-valuetext={risk.profile.sectorLabel} className="mt-4 h-10 w-full accent-teal-600"
+              onChange={(e) => setLevel(Number(e.target.value))} onPointerUp={saveRisk} onKeyUp={saveRisk} onBlur={saveRisk} />
+            <div className="flex justify-between text-xs text-slate-500 dark:text-slate-400"><span>Careful</span><span>Balanced</span><span>Bold</span></div>
+            <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
+              {[
+                ["Most in one trade", `$${risk.profile.maxOrderUsd.toFixed(0)}`],
+                ["Stops for the day after losing", `$${risk.profile.maxDailyLossUsd.toFixed(0)}`],
+                ["Trades open at once", String(risk.profile.maxOpenPositions)],
+                ["Only acts when this sure", `${Math.round(risk.profile.minConfidence * 100)}%`],
+              ].map(([k, v]) => <div key={k}><dt className="text-xs text-slate-500 dark:text-slate-400">{k}</dt><dd className="tnum font-semibold">{v}</dd></div>)}
+            </dl>
+            {risk.profile.sector === "aggressive" && <p className="mt-3 text-sm text-red-700 dark:text-red-300">Most people lose money at this level. It doesn't make Beast smarter, it only puts more at stake.</p>}
+            {!risk.chosen && <button type="button" className="btn-secondary mt-4" disabled={busy} onClick={saveRisk}>Use these limits</button>}
+          </Card>
+        </>
+      )}
+
+      <ConfirmModal
+        open={asking}
+        title="Start using real money?"
+        destructive
+        busy={busy}
+        confirmLabel="Yes, use real money"
+        cancelLabel="Stay in practice"
+        onCancel={() => setAsking(false)}
+        onConfirm={() => void run(async () => {
+          // The server checks everything again before it agrees.
+          await api.setTradingMode("live", true);
+          setS((p) => ({ ...p, trading_mode: "live" }));
+          setAsking(false);
+          toast("success", "Real money is on");
+        })}
+        body={
+          <>
+            <p>From now on Beast places <strong>real orders with your own money</strong>. A profit in practice doesn't mean a profit here. You can lose some or all of it.</p>
+            <p>Start with an amount you can afford to lose. You can go back to practice at any time.</p>
+          </>
+        }
+      />
+    </div>
+  );
+}

@@ -28,6 +28,18 @@ const BREAKER = { threshold: 4, cooldownMs: 60_000 };
 const requestLog = new Map();
 const RATE = { windowMs: 10_000, maxPerWindow: 40 };
 
+/**
+ * Hosts whose published limits are far above the cautious default. Set to about
+ * half of what each allows, because serverless hosts share their addresses.
+ */
+const HOST_LIMITS = {
+  "data-api.binance.vision": { max: 300, gapMs: 15 },
+  "fapi.binance.com": { max: 100, gapMs: 25 },
+  "www.okx.com": { max: 100, gapMs: 40 },
+  "api.exchange.coinbase.com": { max: 60, gapMs: 120 },
+  "api.gateio.ws": { max: 100, gapMs: 25 },
+};
+
 /** Minimum spacing between calls to one host, so bursts become a smooth stream. */
 const MIN_GAP_MS = 60;
 const lastCallAt = new Map();
@@ -66,7 +78,7 @@ function recordFailure(host) {
 function underRateLimit(host) {
   const now = Date.now();
   const log = (requestLog.get(host) || []).filter((t) => now - t < RATE.windowMs);
-  if (log.length >= RATE.maxPerWindow) {
+  if (log.length >= (HOST_LIMITS[host]?.max ?? RATE.maxPerWindow)) {
     requestLog.set(host, log);
     return false;
   }
@@ -79,7 +91,7 @@ function underRateLimit(host) {
 function schedule(host, fn) {
   const prev = queues.get(host) || Promise.resolve();
   const next = prev.then(async () => {
-    const wait = lastCallAt.get(host) ? MIN_GAP_MS - (Date.now() - lastCallAt.get(host)) : 0;
+    const wait = lastCallAt.get(host) ? (HOST_LIMITS[host]?.gapMs ?? MIN_GAP_MS) - (Date.now() - lastCallAt.get(host)) : 0;
     if (wait > 0) await sleep(wait);
     lastCallAt.set(host, Date.now());
     return fn();
@@ -160,6 +172,11 @@ export async function getJSON(url, opts = {}) {
       if (e.soft) {
         // Sustained throttling still means we should stand down for a while.
         if (e.kind === "throttled") recordFailure(host);
+        throw e;
+      }
+      // "Not found" is an answer: the host works, it just has no such coin.
+      if (e.status === 404) {
+        recordSuccess(host);
         throw e;
       }
       lastErr = e.name === "TimeoutError" || e.name === "AbortError" ? new Error(`${host} timed out`) : e;

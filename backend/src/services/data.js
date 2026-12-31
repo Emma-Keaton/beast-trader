@@ -21,12 +21,14 @@
 import { getJSON, SoftError } from "../core/http.js";
 import { TtlCache } from "../core/cache.js";
 import { cmcQuote, cmcTopCoins, CMC_TTL, cmcHasKey, cmcBudgetState } from "./cmc.js";
+import { listedCoins } from "./bars.js";
 import { cleanName, cleanSymbol, numberOrNull } from "./clean.js";
 
 const DS = "https://api.dexscreener.com";
 const LLAMA_COINS = "https://coins.llama.fi";
 const LLAMA = "https://api.llama.fi";
-const BN = "https://api.binance.com/api/v3";
+/** Binance's public market-data host, which has no regional blocks. */
+const BN = "https://data-api.binance.vision/api/v3";
 
 export const cache = new TtlCache({ max: 800, staleMs: 15_000, name: "market-data" });
 
@@ -125,13 +127,28 @@ export async function bestPair(symbol, chain) {
   }, TTL.price);
 }
 
-/** Live 24h stats for a listed coin, from Binance's keyless ticker. */
+/** The deepest pool for one exact contract. A ticker can be copied; an address cannot. */
+export async function pairByAddress(chain, address) {
+  if (!address) return null;
+  const same = (a) => (address.startsWith("0x") ? String(a).toLowerCase() === address.toLowerCase() : a === address);
+  return cache.fetch(`pairaddr:${chain || "*"}:${address}`, async () => {
+    const j = await soft(() => getJSON(`${DS}/latest/dex/search?q=${encodeURIComponent(address)}`, { retries: 1 }), null);
+    const best = dedupeBestPair((j?.pairs ?? []).filter((p) => same(p.baseToken?.address) && (!chain || p.chainId === chain)))[0];
+    return best ? normalisePair(best) : null;
+  }, TTL.price);
+}
+
+/** Live 24h stats for a listed coin, from Binance's keyless ticker, or Hyperliquid when that is down. */
 export async function listedTicker(symbol) {
-  const pair = `${String(symbol).toUpperCase().replace(/[^A-Z0-9]/g, "")}USDT`;
+  const base = String(symbol).toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const pair = `${base}USDT`;
   return cache.fetch(`ticker:${pair}`, async () => {
-    const j = await soft(() => getJSON(`${BN}/ticker/24hr?symbol=${pair}`, { timeoutMs: 6000, retries: 1 }), null);
+    const j = await soft(() => getJSON(`${BN}/ticker/24hr?symbol=${pair}`, { timeoutMs: 2000, retries: 0 }), null);
     const last = Number(j?.lastPrice);
-    if (!Number.isFinite(last) || last <= 0) return null;
+    if (!Number.isFinite(last) || last <= 0) {
+      const other = (await listedCoins().catch(() => ({})))[base];
+      return other ? { price_usd: other.price, change_24h: other.change_24h, volume_h24: other.volume_24h, high_24h: 0, low_24h: 0, source: "hyperliquid", pair } : null;
+    }
     return {
       price_usd: last,
       change_24h: Number(j.priceChangePercent) || 0,

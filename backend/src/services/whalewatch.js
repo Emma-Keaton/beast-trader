@@ -56,7 +56,12 @@ import { config } from "../config.js";
 // declaration added later.
 import { budgets as apiBudgets } from "./dexwatch.js";
 import { insertRows, listAllRows } from "../store.js";
-import { MINTS } from "./solana.js";
+
+const MINTS = {
+  SOL: "So11111111111111111111111111111111111111112",
+  USDC: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  USDT: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+};
 
 const HELIUS_BASE = "https://api.helius.xyz";
 const DEX_BASE = "https://api.dexscreener.com";
@@ -81,7 +86,7 @@ const CREDITS_PER_CALL = 10;
 /**
  * Mints to watch: `symbol -> mint address`.
  *
- * Defaults are the three mints this repo already ships (`solana.js` MINTS) —
+ * Defaults are the three mints this repo already ships (`MINTS`) —
  * wrapped SOL plus the two stables every Solana route quotes through. Override
  * with `WHALE_MINTS=SOL:<mint>,BONK:<mint>` to widen or narrow the set without
  * a code change.

@@ -294,6 +294,23 @@ export async function placeOrder(deviceId, exchangeId, order, opts = {}) {
   }
 }
 
+/**
+ * What an exchange actually filled, for an order it never confirmed. Read-only.
+ * @returns `{ ok, amount, price }`, with the average price of what was filled
+ */
+export async function fetchFills(deviceId, exchangeId, { symbol, side, since, orderId = null, testnet }) {
+  const creds = await readCredentials(deviceId, exchangeId);
+  if (!creds) return { ok: false, amount: 0 };
+  try {
+    const ex = await getExchange(exchangeId, { ...creds, testnet: testnet ?? config.network === "testnet" });
+    const trades = (await ex.fetchMyTrades(tradingPair(symbol), since, 50)).filter((t) => t.side === side && t.timestamp >= since && (!orderId || !t.order || t.order === orderId));
+    const amount = trades.reduce((s, t) => s + t.amount, 0);
+    return { ok: true, amount, price: amount ? trades.reduce((s, t) => s + t.amount * t.price, 0) / amount : null };
+  } catch {
+    return { ok: false, amount: 0 };
+  }
+}
+
 /** Which assets are available on a connected exchange. Read-only. */
 export async function fetchBalance(deviceId, exchangeId, opts = {}) {
   const creds = await readCredentials(deviceId, exchangeId);

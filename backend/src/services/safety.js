@@ -13,7 +13,7 @@ import { getBreaker } from "../ml/circuit.js";
 import { AUTO_CHAINS, chainBreaker } from "../ml/chains.js";
 import { loadState, saveState } from "../store.js";
 
-const FIELDS = ["state", "reason", "equity", "peak", "consecutiveLosses", "lastPriceAt", "trippedAt", "history"];
+const FIELDS = ["state", "reason", "equity", "peak", "consecutiveLosses", "lastPriceAt", "trippedAt", "history", "seen"];
 const pick = (b) => Object.fromEntries(FIELDS.map((f) => [f, b[f]]));
 
 const all = () => [["global", getBreaker()], ...AUTO_CHAINS.map((c) => [c, chainBreaker(c)])];

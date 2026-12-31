@@ -31,6 +31,8 @@
 --   raw_signals     messages as received, de-duplicated
 --   ai_signals      messages interpreted into one structured format
 --   money_movements tracked token flows (exchange/bridge/whale)
+--   strategy_versions  each trading strategy: its rules, trained model and test results
+--   lab_trades      the practice trades strategies are judged on
 --
 -- SECURITY, LAYER 2: the service-role key.
 --
@@ -479,6 +481,59 @@ create table if not exists money_movements (
 create index if not exists money_movements_ts on money_movements (ts desc);
 create index if not exists money_movements_symbol_ts on money_movements (symbol, ts desc);
 
+-- ── Strategies that learn ────────────────────────────────────────────────────
+-- One row per version of a strategy. A new version trades on paper beside the
+-- one in use, and replaces it only by doing better.
+create table if not exists strategy_versions (
+  id uuid primary key default gen_random_uuid(),
+  strategy text not null,                -- trend | breakout | dip | surge | onchain
+  status text not null check (status in ('active', 'testing', 'retired')),
+  source text not null default 'built',  -- built | imported
+  params jsonb not null,
+  model jsonb,                           -- trained weights
+  onnx text,                             -- the same model as an ONNX file, base64
+  threshold numeric not null default 0,  -- trades the model scores below this are skipped
+  backtest jsonb,                        -- results on history held back from training
+  activated_at timestamptz,
+  retired_at timestamptz,
+  created_at timestamptz default now()
+);
+-- At most one version in use, and one on trial, per strategy.
+create unique index if not exists strategy_versions_active on strategy_versions (strategy) where status = 'active';
+create unique index if not exists strategy_versions_testing on strategy_versions (strategy) where status = 'testing';
+
+-- Shared by everyone, so not device-scoped. A user's own trades are in `orders`.
+create table if not exists lab_trades (
+  id uuid primary key default gen_random_uuid(),
+  strategy text not null,
+  version_id uuid not null references strategy_versions (id) on delete cascade,
+  symbol text not null,
+  chain text not null,
+  token_mint text,
+  venue text not null,                   -- cex | dex
+  entry_price numeric not null,
+  stop_loss numeric,
+  take_profit numeric,
+  probability numeric,                   -- the model's chance of a win
+  features jsonb,
+  evidence jsonb,                        -- what the big money was doing at the time
+  skipped_reason text,                   -- set when big-money evidence blocked it
+  status text not null default 'open' check (status in ('open', 'settled')),
+  exit_price numeric,
+  exit_reason text,
+  return_pct numeric,                    -- after trading costs
+  bar_at timestamptz not null,
+  opened_at timestamptz not null default now(),
+  due_at timestamptz not null,
+  settled_at timestamptz,
+  created_at timestamptz default now(),
+  unique (version_id, symbol, chain, bar_at)
+);
+create index if not exists lab_trades_status on lab_trades (status, opened_at desc);
+create index if not exists lab_trades_version on lab_trades (version_id, status, opened_at desc);
+
+alter table strategy_versions enable row level security;
+alter table lab_trades        enable row level security;
 alter table app_state       enable row level security;
 alter table signal_sources  enable row level security;
 alter table raw_signals     enable row level security;
@@ -501,10 +556,23 @@ alter table orders add column if not exists exchange_id text;
 alter table orders add column if not exists model_basis text;
 alter table orders add column if not exists signal_id uuid;
 alter table orders add column if not exists source_id uuid;
+-- On-chain positions: the exact coin, the exact amount held, and the sale.
+alter table orders add column if not exists token_mint text;
+alter table orders add column if not exists qty_raw text;
+alter table orders add column if not exists exit_tx text;
+alter table orders add column if not exists closing_at timestamptz;
+-- Which strategy chose the trade, and which practice pick it was copied from.
+alter table orders add column if not exists strategy text;
+alter table orders add column if not exists lab_trade_id uuid;
+create index if not exists orders_practice_open on orders (created_at) where status = 'filled_paper';
+-- One pick is copied into an account once, even if two runs overlap.
+create unique index if not exists orders_one_copy on orders (device_id, lab_trade_id, mode) where lab_trade_id is not null and status not in ('blocked', 'queued_live');
+create index if not exists orders_onchain_open on orders (status) where mode = 'live' and venue = 'dex';
 create index if not exists orders_signal_idx on orders (signal_id) where signal_id is not null;
 
 alter table proposals add column if not exists token_mint text;
 alter table proposals add column if not exists chain text;
+alter table proposals add column if not exists plan jsonb;
 
 alter table dex_snapshots add column if not exists address text;
 
@@ -523,6 +591,14 @@ begin
 end $$;
 
 create unique index if not exists device_settings_device_key on device_settings (device_id);
+
+-- Introductions each user has finished. Columns rather than keys inside
+-- `settings`, so finishing the tour can never overwrite a trading setting.
+-- `rev` counts saves, so two edits at once cannot undo each other.
+alter table device_settings add column if not exists rev integer not null default 0;
+alter table device_settings add column if not exists welcomed_at timestamptz;
+alter table device_settings add column if not exists toured_at timestamptz;
+alter table device_settings add column if not exists setup_hidden_at timestamptz;
 
 -- The same ticker exists on several chains, so identity is chain + symbol.
 alter table watchlist drop constraint if exists watchlist_device_id_symbol_key;

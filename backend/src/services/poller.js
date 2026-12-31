@@ -1,13 +1,10 @@
 import { config } from "../config.js";
-import { devicesWithWatchlist, getSettings, insertRow, listCollection } from "../store.js";
+import { devicesWithWatchlist, findRows, insertRow, listCollection } from "../store.js";
 import { research } from "./research.js";
-import { maybeAutoTrade, settleOrders } from "./executor.js";
 import { livePrice, marketSnapshot } from "./snapshot.js";
 import { openCall, settleMatured } from "../ml/paper.js";
 import { recordSignal } from "../ml/scoreboard.js";
 import { forecastEnsemble } from "./predict.js";
-import { runAutoExecutor } from "./autoexec.js";
-import { runImprovementCycle } from "./improve.js";
 
 /**
  * Watchlist auto-poller.
@@ -15,8 +12,8 @@ import { runImprovementCycle } from "./improve.js";
  *   CoinGecko free (~30 req/min, batched) and DexScreener limits).
  * - Manual refresh endpoint reuses runOnce() but is throttled to
  *   config.refreshThrottleMs (default 15s) per device.
- * - Each tick per watchlist item: snapshot -> research note -> prediction ->
- *   store research_logs -> paper record -> autopilot gate -> paper order.
+ * - Each tick per watchlist item: snapshot -> research note -> paper record.
+ *   Trades are placed by the strategy lab and autoexec.js, not here.
  */
 
 const lastManual = new Map(); // deviceId -> ts
@@ -26,33 +23,34 @@ export function isSnappy(symbol, deviceId) {
   return latest.get(`${deviceId}:${symbol}`) || null;
 }
 
+/** A note is worth keeping when the opinion changed, or as an hourly record. */
+const NOTE_EVERY_MS = 3600_000;
+/** One open call per coin and direction. Repeating it every tick would count one opinion many times. */
+const CALL_EVERY_MS = 24 * 3600_000;
+
 export async function runOnce(deviceId) {
   const watchlist = await listCollection("watchlist", deviceId, "created_at.asc");
-  const settings = await getSettings(deviceId);
   const results = [];
+  if (!watchlist.length) return results;
+  await settleMatured(deviceId, livePrice).catch(() => {});
+  const calls = await findRows("paper_calls", { device_id: deviceId, status: "open" }, { limit: 200 }).catch(() => []);
   for (const item of watchlist) {
     try {
       const snapshot = await marketSnapshot(item);
       if (!snapshot || snapshot.price_usd == null) continue;
       const note = await research(snapshot);
-      await insertRow("research_logs", {
-        device_id: deviceId,
-        token: snapshot.symbol,
-        data_json: note,
-        signal: note.prediction.signal,
-        confidence: note.prediction.confidence,
-      });
+      const { signal, confidence } = note.prediction;
+      const [last] = await findRows("research_logs", { device_id: deviceId, token: snapshot.symbol }, { limit: 1 });
+      if (!last || last.signal !== signal || Date.now() - Date.parse(last.created_at) > NOTE_EVERY_MS) {
+        await insertRow("research_logs", { device_id: deviceId, token: snapshot.symbol, data_json: note, signal, confidence });
+      }
       latest.set(`${deviceId}:${snapshot.symbol}`, { snapshot, note, at: Date.now() });
+      const repeat = calls.some((c) => c.symbol === snapshot.symbol && c.side === signal && Date.now() - Date.parse(c.opened_at) < CALL_EVERY_MS);
       // Rehearsal: record the call now, settle it later against real prices.
-      const call = await openCall(deviceId, snapshot, note.prediction).catch(() => {});
-      await settleMatured(deviceId, livePrice).catch(() => {});
-      // Settle real paper fills too. Without this, executed orders stay display
-      // rows forever and never contribute a labelled example to training.
-      await settleOrders(deviceId, livePrice).catch(() => {});
+      const call = repeat ? null : await openCall(deviceId, snapshot, note.prediction).catch(() => null);
       // Every model's opinion is recorded against the same call, so the board
       // ranks them on identical outcomes rather than on separate backtests.
-      await recordEveryModel(deviceId, snapshot, note.prediction, call).catch(() => {});
-      await maybeAutoTrade(deviceId, snapshot, note.prediction, settings || {});
+      if (call) await recordEveryModel(deviceId, snapshot, note.prediction, call).catch(() => {});
       results.push({ symbol: snapshot.symbol, note });
     } catch (err) {
       console.warn(`[poller] ${deviceId}/${item.symbol}:`, err.message);
@@ -99,61 +97,6 @@ export function manualRefresh(deviceId) {
 }
 
 /**
- * The self-improvement loop.
- *
- * Runs on its own slow timer rather than inside the polling tick: the models
- * are shared across all users, so the work is global, and training is far too
- * expensive to attempt on every 30-second tick.
- *
- * Every failure here is swallowed on purpose. A training problem must never
- * stop the app from pricing markets and serving predictions.
- */
-function startImprovementLoop() {
-  const timer = setInterval(async () => {
-    try {
-      const report = await runImprovementCycle();
-      if (report.promoted) console.log(`[improve] promoted ${report.promoted}`);
-      if (report.trained?.ran) console.log(`[improve] proposed ${report.trained.challenger} from ${report.trained.trained_on} calls`);
-    } catch (err) {
-      console.warn("[improve] cycle failed:", err.message);
-    }
-  }, config.improveIntervalMs);
-  timer.unref?.();
-  return timer;
-}
-
-/**
- * The auto-executor loop.
- *
- * Deliberately on its own slow timer, not the 30-second market poller. A sweep
- * across eight chains costs real API quota, and a candidate that is a good buy
- * this minute may be a poor one in fifteen — re-scanning the same top performers
- * every 30 seconds would burn the rate limit and produce duplicate decisions
- * about the same tokens.
- *
- * Every failure is swallowed. The executor must never be able to stop the app
- * from pricing markets and serving predictions.
- */
-function startAutoExecLoop() {
-  const timer = setInterval(
-    async () => {
-      try {
-        const devices = await devicesWithWatchlist();
-        for (const d of devices) {
-          const r = await runAutoExecutor(d);
-          if (r?.traded) console.log(`[autoexec] ${d}: ${r.traded} order(s) placed`);
-        }
-      } catch (err) {
-        console.warn("[autoexec] sweep failed:", err.message);
-      }
-    },
-    config.autoExecIntervalMs,
-  );
-  timer.unref?.();
-  return timer;
-}
-
-/**
  * Timers for a long-running host. Vercel runs the same jobs from
  * `/api/cron/*` instead. The import is deferred because jobs.js uses runOnce.
  */
@@ -174,6 +117,9 @@ function startJobLoops() {
   every("dex", Math.max(config.dexWatchIntervalMs, 5 * 60_000));
   every("flow", 60_000);
   every("signals", 60_000);
+  every("positions", 60_000);
+  every("autoexec", config.autoExecIntervalMs);
+  every("improve", config.improveIntervalMs);
 }
 
 export function startPoller() {
@@ -186,8 +132,6 @@ export function startPoller() {
     }
   }, config.pollIntervalMs);
   timer.unref?.();
-  startImprovementLoop();
-  startAutoExecLoop();
   startJobLoops();
   return timer;
 }

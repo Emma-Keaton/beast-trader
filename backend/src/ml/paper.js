@@ -16,7 +16,6 @@
  */
 
 import { insertRow, listCollection, updateRow } from "../store.js";
-import { feedOutcomes } from "./breakersvc.js";
 
 /**
  * The two horizons in this app, and why both are legitimate.
@@ -147,20 +146,6 @@ export async function settleMatured(deviceId, pricesFn) {
         won: c.won,
         settled_at: c.settled_at,
       });
-      /**
-       * Feed the safety breaker. This is the only place in the app where reality
-       * gets a chance to overrule the static gates.
-       *
-       * Every other control runs *before* an order and assumes the model is good.
-       * This one runs after settlement, which is the only moment where the
-       * assumption can be tested. Without it the breaker sits closed forever and
-       * a strategy that fails on live prices is halted by nothing.
-       *
-       * Paper and live are treated identically on purpose: the question is
-       * whether the *strategy* is wrong, and simulated money answers that exactly
-       * as well as real money does.
-       */
-      feedOutcomes([{ pnl: net, at: c.settled_at }]);
       settled++;
     } catch (err) {
       // One failed write must not abort the whole sweep; the call stays open

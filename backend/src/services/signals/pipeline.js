@@ -7,7 +7,7 @@
  */
 import crypto from "node:crypto";
 import { config } from "../../config.js";
-import { findRows, getSettings, insertNew, insertRow, putSettings, updateWhere } from "../../store.js";
+import { editSettings, findRows, getSettings, insertNew, insertRow, updateWhere } from "../../store.js";
 import { marketSnapshot } from "../snapshot.js";
 import { executeOrder, planOrder } from "../executor.js";
 import { checkPrerequisites } from "../gate.js";
@@ -15,6 +15,7 @@ import { tradingPair } from "../exchange.js";
 import { capabilities } from "../capabilities.js";
 import { buildProposal } from "../assisted.js";
 import { profileFor } from "../../ml/chains.js";
+import { secondOpinion } from "../evidence.js";
 import { interpret } from "./interpret.js";
 
 /** A call older than this describes a market that has moved on. */
@@ -28,15 +29,16 @@ export const DEFAULT_PREFS = {
   max_position_usd: 50,
   notify_signals: true,
   notify_whales: true,
+  notify_trades: true,
+  notify_daily: true,
 };
 
 export const prefsOf = (settings) => ({ ...DEFAULT_PREFS, ...(settings?.signals ?? {}) });
 
 /** Validate and store preferences. Returns `{ error }` or `{ prefs }`. */
 export async function savePrefs(deviceId, input) {
-  const settings = (await getSettings(deviceId)) ?? {};
-  const next = prefsOf(settings);
-  for (const k of ["auto_trade", "notify_signals", "notify_whales"]) {
+  const next = {};
+  for (const k of ["auto_trade", "notify_signals", "notify_whales", "notify_trades", "notify_daily"]) {
     if (input?.[k] === undefined) continue;
     if (typeof input[k] !== "boolean") return { error: `${k} must be true or false` };
     next[k] = input[k];
@@ -47,8 +49,7 @@ export async function savePrefs(deviceId, input) {
     if (!Number.isFinite(n) || n < lo || n > hi) return { error: `${k} must be between ${lo} and ${hi}` };
     next[k] = n;
   }
-  await putSettings(deviceId, { ...settings, signals: next });
-  return { prefs: next };
+  return { prefs: prefsOf(await editSettings(deviceId, (s) => ({ ...s, signals: { ...prefsOf(s), ...next } }))) };
 }
 
 /**
@@ -82,8 +83,13 @@ export async function ingest(msg, deps = {}) {
 
   const [structured, settings] = await Promise.all([(deps.interpret ?? interpret)(text), getSettings(deviceId)]);
   const prefs = prefsOf(settings);
-  const confidence = Number((0.5 * structured.clarity + 0.5 * sourceTrust(source)).toFixed(3));
   const actionable = structured.kind === "trade" && structured.symbol && structured.side;
+  // How clear the message is, how good its sender has been, and whether the big
+  // money agrees. The last can move confidence by a tenth either way.
+  const opinion = actionable ? await (deps.opinion ?? opinionInTime)(structured) : null;
+  if (opinion) structured.opinion = opinion;
+  const base = 0.5 * structured.clarity + 0.5 * sourceTrust(source);
+  const confidence = Number(Math.max(0, Math.min(1, base + 0.1 * (opinion?.score ?? 0))).toFixed(3));
 
   const signal = await insertRow("ai_signals", {
     device_id: deviceId,
@@ -104,11 +110,21 @@ export async function ingest(msg, deps = {}) {
 
   if (!actionable || !autoExecute || !prefs.auto_trade) return { signal };
   if (confidence < prefs.min_confidence) return { signal, reason: "below your confidence setting" };
+  if (opinion?.against) {
+    const reason = `skipped: ${opinion.against}`;
+    await updateWhere("ai_signals", { id: signal.id }, { status_reason: reason });
+    return { signal: { ...signal, status_reason: reason }, reason };
+  }
   const result = await executeSignal(deviceId, signal, { settings, source, ...deps });
   const latency = Math.round(performance.now() - started);
   await updateWhere("ai_signals", { id: signal.id }, { latency_ms: latency });
   return { ...result, signal: { ...result.signal, latency_ms: latency } };
 }
+
+/** A second opinion is worth a moment, never a missed trade. */
+const OPINION_MS = 1500;
+const opinionInTime = (s) =>
+  Promise.race([secondOpinion({ symbol: s.symbol, side: s.side, address: s.address ?? null }), new Promise((r) => setTimeout(() => r(null), OPINION_MS))]);
 
 /** Is the market still where the signal said it was? */
 export function stillValid(s, price) {
@@ -150,7 +166,7 @@ export async function executeSignal(deviceId, signal, opts = {}) {
       opts.source ?? (claimed.source_id ? findRows("signal_sources", { id: claimed.source_id }, { limit: 1 }).then((r) => r[0] ?? null) : null),
     ]);
     // The ticker matched something, but the message named a specific contract.
-    if (s.address && snapshot?.address && snapshot.address.toLowerCase() !== s.address.toLowerCase()) {
+    if (s.address && snapshot && String(snapshot.address).toLowerCase() !== s.address.toLowerCase()) {
       return finish("blocked", "the coin found does not match the contract address in the signal");
     }
     const invalid = stillValid(s, Number(snapshot?.price_usd));
@@ -178,9 +194,9 @@ export async function executeSignal(deviceId, signal, opts = {}) {
     if (!plan) return finish("blocked", "the order would be too small");
     Object.assign(plan, { signal_id: claimed.id, source_id: claimed.source_id ?? null });
 
-    if (mode === "live" && (plan.venue === "dex" || (capabilities(settings).isAssisted && !confirmed))) {
+    if (mode === "live" && capabilities(settings).isAssisted && !confirmed) {
       const proposal = buildProposal(
-        { ...plan, device_id: deviceId, amount: plan.qty, token_mint: snapshot.address ?? null },
+        { ...plan, device_id: deviceId, amount: plan.qty },
         { confidence: plan.confidence, model: "signal" },
       );
       await insertRow("proposals", proposal);
@@ -200,7 +216,7 @@ export async function executeSignal(deviceId, signal, opts = {}) {
     }
     // In live mode executeOrder runs the full gate itself.
     const order = await executeOrder(deviceId, plan, { confirmedByUser: confirmed, source });
-    const placed = /^(filled|submitted)/.test(order.status);
+    const placed = /^(filled|submitted|settled|closing)/.test(order.status);
     return finish(placed ? "executed" : "blocked", placed ? null : order.note, { order });
   } catch (err) {
     console.error("[signals] execution failed:", err.message);

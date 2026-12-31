@@ -39,9 +39,11 @@ revoke all on function beast_private.run_job(text) from public;
 -- Each job holds a lease while it runs, so a slow run is skipped, never doubled.
 select cron.schedule('beast-signals',  '* * * * *',           $$select beast_private.run_job('signals')$$);
 select cron.schedule('beast-flow',     '* * * * *',           $$select beast_private.run_job('flow')$$);
+select cron.schedule('beast-positions','* * * * *',           $$select beast_private.run_job('positions')$$);
 select cron.schedule('beast-poll',     '*/2 * * * *',         $$select beast_private.run_job('poll')$$);
 select cron.schedule('beast-dex',      '3-59/10 * * * *',     $$select beast_private.run_job('dex')$$);
 select cron.schedule('beast-autoexec', '7-59/10 * * * *',     $$select beast_private.run_job('autoexec')$$);
+select cron.schedule('beast-daily',    '0 8 * * *',           $$select beast_private.run_job('daily')$$);
 select cron.schedule('beast-improve',  '17 */6 * * *',        $$select beast_private.run_job('improve')$$);
 
 -- The free plan holds 500 MB. Pool payloads are by far the largest rows, so they
@@ -50,7 +52,10 @@ create or replace function beast_private.prune() returns void
 language sql set search_path = '' as $$
   update public.dex_snapshots set raw = null where raw is not null and ts < now() - interval '2 days';
   delete from public.dex_snapshots   where ts < now() - interval '90 days';
-  delete from public.money_movements where ts < now() - interval '14 days';
+  delete from public.money_movements where ts < now() - interval '7 days';
+  delete from public.whale_flows     where ts < now() - interval '30 days';
+  -- What the strategies learn from. A year is far more than they read back.
+  delete from public.lab_trades      where status = 'settled' and settled_at < now() - interval '1 year';
   delete from public.raw_signals     where created_at < now() - interval '30 days';
   delete from public.ai_signals      where created_at < now() - interval '90 days' and order_id is null;
   delete from public.research_logs   where created_at < now() - interval '30 days';

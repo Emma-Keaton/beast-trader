@@ -17,7 +17,7 @@
  *   1. circuit breaker open?     — the global kill switch
  *   2. sanity: side, amount, symbol
  *   3. mode is live              — paper is the default and stays that way
- *   4. a connected exchange
+ *   4. a connected exchange or trading wallet
  *   5. the model is promoted     — no unproven model trades on its own
  *   6. position caps and daily loss limit
  *
@@ -26,11 +26,13 @@
 
 import { getBreaker } from "../ml/circuit.js";
 import { canAutoTrade } from "../ml/registry.js";
+import { standings } from "./lab.js";
+import { practiceRecord } from "./practice.js";
 import { readCredentials, normaliseSymbol } from "./exchange.js";
 import { getSettings } from "../store.js";
 import { liveTradingEnabled } from "./executor.js";
 import { riskProfile } from "../ml/riskprofile.js";
-import { capabilities } from "./capabilities.js";
+import { walletConnected, walletFor } from "./onchain/wallet.js";
 import { syncSafety } from "./safety.js";
 
 const add = (checks, name, passed, detail) => checks.push({ name, passed: Boolean(passed), detail });
@@ -92,7 +94,8 @@ export async function checkPrerequisites(ctx) {
   );
 
   // 2. Sanity. A malformed order is a bug, and bugs must never reach an exchange.
-  const norm = normaliseSymbol(symbol);
+  //    An on-chain coin is identified by its contract address, checked where it trades.
+  const norm = ctx.venue === "dex" ? symbol : normaliseSymbol(symbol);
   add(checks, "valid_symbol", Boolean(norm), norm ? `${norm} recognised` : `"${symbol}" is not a tradable pair`);
   add(checks, "valid_side", side === "buy" || side === "sell", "side must be buy or sell");
   add(
@@ -139,64 +142,17 @@ export async function checkPrerequisites(ctx) {
   if (intent === "live") {
     // 3. Mode. Paper is the default everywhere in this app and live is opt-in
     //    per device, so this can only fail closed.
-    add(checks, "live_mode", settings.trading_mode === "live", "live trading must be switched on in Settings");
+    add(checks, "live_mode", settings.trading_mode === "live", "real money must be switched on under Trading rules");
 
-    /**
-     * Whether the app can actually place an unattended order.
-     *
-     * Only the one combination that can: live + auto + a key the server holds.
-     * `live + auto + wallet` has no signing capability at all today — a wallet key
-     * cannot be signed server-side without session keys, which are not built. That
-     * combination is refused rather than quietly downgraded, because "autonomous"
-     * with no way to sign would otherwise mean the app silently places nothing
-     * while appearing to run.
-     */
-    const caps = capabilities(settings);
-    add(
-      checks,
-      "signing_capability",
-      caps.canSignServerSide || caps.isAssisted,
-      caps.canSignServerSide
-        ? "the app can sign and place orders unattended"
-        : caps.isAssisted
-          ? "the app will propose trades for you to confirm"
-          : "autonomous trading is selected but this setup cannot sign orders — use an exchange key, or switch to confirm-each-trade",
-    );
-
-    // 4. A connected exchange with stored credentials.
-    add(checks, "exchange_selected", Boolean(exchangeId), "choose which exchange to trade on");
-    if (exchangeId) {
-      const creds = await readCredentials(deviceId, exchangeId).catch(() => null);
-      /**
-       * Assisted mode does not need credentials, and requiring them would be
-       * actively wrong.
-       *
-       * The whole premise of assisted trading is that the key lives in the user's
-       * wallet and never reaches this server. Demanding an API key here would
-       * force exactly the thing the mode exists to avoid: handing a long-lived
-       * trading credential to a server. So the check is replaced by "a wallet is
-       * configured", which is what assisted mode genuinely requires.
-       *
-       * The trade-off is stated rather than hidden: assisted mode is slower and
-       * needs the user present, and it deliberately cannot run unattended.
-       */
-      const assisted = settings.trade_style === "assisted";
-      if (assisted) {
-        add(
-          checks,
-          "wallet_configured",
-          Boolean(settings.wallet_address),
-          settings.wallet_address
-            ? `wallet ${String(settings.wallet_address).slice(0, 6)}… will sign each trade`
-            : "set your wallet address in Settings for assisted trading",
-        );
-      } else {
-        add(
-          checks,
-          "exchange_connected",
-          Boolean(creds),
-          creds ? `${exchangeId} is connected` : `connect ${exchangeId} in Settings`,
-        );
+    // 4. An account to trade with: the trading wallet on-chain, an exchange otherwise.
+    if (ctx.venue === "dex") {
+      const wallet = walletFor(settings, ctx.chain);
+      add(checks, "trading_wallet", Boolean(wallet), wallet ? "your trading wallet is connected" : "set up your trading wallet to trade on-chain coins");
+    } else {
+      add(checks, "exchange_selected", Boolean(exchangeId), "choose which exchange to trade on");
+      if (exchangeId) {
+        const creds = await readCredentials(deviceId, exchangeId).catch(() => null);
+        add(checks, "exchange_connected", Boolean(creds), creds ? `${exchangeId} is connected` : `connect ${exchangeId} under Account`);
       }
     }
 
@@ -211,6 +167,18 @@ export async function checkPrerequisites(ctx) {
         canAutoTrade()
           ? "the active model has been validated"
           : "the active model has not been validated yet, so it will not trade on its own",
+      );
+    }
+
+    // 5a. A strategy trades real money only once its own record has earned it:
+    //     tested on past prices, then profitable on live practice trades.
+    if (modelBasis === "strategy") {
+      const s = (await standings().catch(() => [])).find((x) => x.id === ctx.strategy);
+      add(
+        checks,
+        "strategy_proven",
+        s?.level === "proven",
+        s?.level === "proven" ? `"${s.name}" has a proven record` : `"${s?.name ?? "this strategy"}" is still proving itself in practice${s?.missing?.length ? `; it needs ${s.missing.join(", ")}` : ""}`,
       );
     }
 
@@ -306,10 +274,10 @@ export async function liveReadiness(deviceId) {
   const checks = [];
 
   const safety = await syncSafety();
-  add(checks, "kill_switch", safety.ok && !safety.halted, safety.halted ? safety.reason : "the kill switch is off");
+  add(checks, "kill_switch", safety.ok && !safety.halted, safety.halted ? safety.reason : "trading is not paused");
 
   const breaker = getBreaker();
-  add(checks, "breaker_closed", breaker.canTrade(), breaker.canTrade() ? "no active safety halt" : breaker.reason);
+  add(checks, "breaker_closed", breaker.canTrade(), breaker.canTrade() ? "no safety stop is active" : breaker.reason);
 
   /**
    * The deployment kill switch, surfaced here.
@@ -329,15 +297,19 @@ export async function liveReadiness(deviceId) {
     "live_enabled",
     liveTradingEnabled(),
     liveTradingEnabled()
-      ? "this deployment is permitted to place real orders"
-      : "live trading is disabled on the server (LIVE_TRADING_ENABLED)",
+      ? "real-money trading is open in this app"
+      : "real-money trading has not been opened in this app yet (the owner sets LIVE_TRADING_ENABLED)",
   );
 
+  // The user has to have seen it work for them, on paper, before real money.
+  const practice = await practiceRecord(deviceId).catch(() => null);
   add(
     checks,
-    "model_promoted",
-    canAutoTrade(),
-    canAutoTrade() ? "a model has passed the validation gate" : "no model has passed the validation gate yet",
+    "practice_profitable",
+    practice?.proven,
+    practice?.proven
+      ? `your practice trades made $${practice.profit_usd.toFixed(2)} over ${practice.trades} trades`
+      : `your practice account still needs ${practice?.missing.join(", ") ?? "to be read; try again in a minute"}`,
   );
 
   const connected = [];
@@ -345,11 +317,12 @@ export async function liveReadiness(deviceId) {
     const c = await readCredentials(deviceId, id).catch(() => null);
     if (c) connected.push(id);
   }
+  if (walletConnected(settings)) connected.push("your trading wallet");
   add(
     checks,
-    "exchange_connected",
+    "account_connected",
     connected.length > 0,
-    connected.length ? `connected: ${connected.join(", ")}` : "connect an exchange in Settings first",
+    connected.length ? `connected: ${connected.join(", ")}` : "connect an exchange or set up a trading wallet first",
   );
 
   add(
@@ -358,7 +331,7 @@ export async function liveReadiness(deviceId) {
     // The risk slider is the only control the app offers for this, and it writes
     // `risk_level`. Requiring `risk_limits` alone made readiness unreachable.
     Boolean(settings.risk_limits) || Number.isFinite(settings.risk_level),
-    "set your risk limits so orders stay inside them",
+    "choose your risk limits below",
   );
 
   return {

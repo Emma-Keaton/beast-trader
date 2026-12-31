@@ -37,6 +37,8 @@ const COLS = [
   "ai_signals",
   "money_movements",
   "app_state",
+  "strategy_versions",
+  "lab_trades",
 ];
 
 function blank() {
@@ -268,6 +270,35 @@ export async function putSettings(deviceId, settings) {
   return row.settings;
 }
 
+/**
+ * Change a device's settings without losing anyone else's change.
+ *
+ * The app, the bot and the jobs all edit the same object. Reading it, changing
+ * it and writing it back could undo a switch to practice mode made in between,
+ * so the write only lands on the revision that was read, and is retried.
+ *
+ * @param change receives the current settings and returns the new ones, or null to leave them
+ */
+export async function editSettings(deviceId, change) {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const [row] = await findRows("device_settings", { device_id: deviceId }, { limit: 1 });
+    // Taken now: the local store hands out its own rows, which others may change meanwhile.
+    const rev = row?.rev ?? 0;
+    const next = await change(row?.settings ?? {});
+    if (!next) return row?.settings ?? {};
+    if (!row) {
+      const [made] = await insertNew("device_settings", [{ device_id: deviceId, settings: next, rev: 1 }], ["device_id"]);
+      if (made) return next;
+    } else {
+      if (row.rev == null) await updateWhere("device_settings", { id: row.id }, { rev });
+      const [saved] = await updateWhere("device_settings", { id: row.id, rev }, { settings: next, rev: rev + 1 });
+      if (saved) return next;
+    }
+    await new Promise((r) => setTimeout(r, 20 + Math.random() * 60));
+  }
+  throw new Error("your settings are being changed somewhere else; please try again");
+}
+
 async function sbGetSettingsRow(deviceId) {
   const rows = await sb("device_settings", { deviceId });
   return rows[0];
@@ -339,12 +370,14 @@ export async function updateWhere(table, where, patch) {
 }
 
 /** Rows matching every filter, newest first. */
-export async function findRows(table, where = {}, { order = "created_at.desc", limit = 100 } = {}) {
+export async function findRows(table, where = {}, { order = "created_at.desc", limit = 100, offset = 0, since = null } = {}) {
   if (usingSupabase) {
     const qs = new URLSearchParams([
       ...Object.entries(where).map(([k, v]) => [k, `eq.${v}`]),
+      ...(since ? [[since[0], `gte.${since[1]}`]] : []),
       ["order", order],
       ["limit", String(limit)],
+      ...(offset ? [["offset", String(offset)]] : []),
     ]).toString();
     const res = await fetch(`${config.supabaseUrl}/rest/v1/${table}?${qs}`, { headers: sbHeaders() });
     if (!res.ok) throw new Error(`supabase ${table}: ${res.status}`);
@@ -353,9 +386,9 @@ export async function findRows(table, where = {}, { order = "created_at.desc", l
   const [col, dir] = order.split(".");
   const sign = dir === "asc" ? 1 : -1;
   return (readLocal()[table] ?? [])
-    .filter((r) => matcherMatches(r, where))
+    .filter((r) => matcherMatches(r, where) && (!since || String(r[since[0]] ?? "") >= since[1]))
     .sort((a, b) => String(a[col] ?? "").localeCompare(String(b[col] ?? "")) * sign)
-    .slice(0, limit);
+    .slice(offset, offset + limit);
 }
 
 /** Small durable key/value state: the kill switch, breakers, job leases. */
@@ -380,16 +413,45 @@ export async function saveState(key, value) {
   return value;
 }
 
-/** Distinct device ids that have watchlist rows (targets for the auto-poller). */
-export async function devicesWithWatchlist() {
-  if (usingSupabase) {
-    const res = await fetch(`${config.supabaseUrl}/rest/v1/watchlist?select=device_id`, {
-      headers: { apikey: config.supabaseKey, Authorization: `Bearer ${config.supabaseKey}` },
-    });
-    if (!res.ok) return [];
-    return [...new Set((await res.json()).map((r) => r.device_id))];
+/** Every distinct device id in a table. Read in pages: the API caps one answer at 1000 rows. */
+async function devicesIn(table) {
+  if (!usingSupabase) return [...new Set(readLocal()[table].map((r) => r.device_id))];
+  const ids = new Set();
+  for (let offset = 0; ; offset += 1000) {
+    const res = await fetch(`${config.supabaseUrl}/rest/v1/${table}?select=device_id&order=device_id.asc,id.asc&limit=1000&offset=${offset}`, { headers: sbHeaders() });
+    if (!res.ok) throw new Error(`supabase ${table}: ${res.status}`);
+    const rows = await res.json();
+    for (const r of rows) ids.add(r.device_id);
+    if (rows.length < 1000) return [...ids];
   }
-  return [...new Set(readLocal().watchlist.map((r) => r.device_id))];
+}
+
+/** Devices following at least one coin. */
+export const devicesWithWatchlist = () => devicesIn("watchlist");
+
+/** Everyone who has set the app up or follows a coin. */
+export async function activeDevices() {
+  const lists = await Promise.all([devicesIn("device_settings"), devicesIn("watchlist")]);
+  return [...new Set(lists.flat())];
+}
+
+const PROGRESS = { welcome: "welcomed_at", tour: "toured_at", setup: "setup_hidden_at" };
+
+/** Which introductions this user has finished. Kept outside `settings`, so saving one never overwrites the other. */
+export async function getProgress(deviceId) {
+  const [row] = await findRows("device_settings", { device_id: deviceId }, { limit: 1 });
+  return Object.fromEntries(Object.entries(PROGRESS).map(([k, col]) => [k, Boolean(row?.[col])]));
+}
+
+/** @param patch `{ welcome?, tour?, setup? }`; false starts that introduction again */
+export async function setProgress(deviceId, patch) {
+  const cols = {};
+  for (const [k, col] of Object.entries(PROGRESS)) if (typeof patch?.[k] === "boolean") cols[col] = patch[k] ? new Date().toISOString() : null;
+  if (Object.keys(cols).length) {
+    await insertNew("device_settings", [{ device_id: deviceId, settings: {} }], ["device_id"]);
+    await updateWhere("device_settings", { device_id: deviceId }, cols);
+  }
+  return getProgress(deviceId);
 }
 
 /** AES-256-GCM encryption of secret material keyed by JWT secret + device id. */

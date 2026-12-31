@@ -60,6 +60,21 @@ export function chainBreaker(chain) {
 }
 
 /**
+ * Count one finished real-money trade toward its venue's safety stop.
+ *
+ * Many users can copy the same pick. That is one result, not one per user, or a
+ * single bad trade would look like a losing streak and stop everyone.
+ */
+export function recordLive(chain, net, pickId = null) {
+  const b = chainBreaker(chain);
+  if (pickId) {
+    if (b.seen?.includes(pickId)) return;
+    b.seen = [...(b.seen ?? []), pickId].slice(-50);
+  }
+  b.recordTrade(net);
+}
+
+/**
  * Why this candidate cannot be traded, or `{ ok: true }` if it can.
  *
  * Venue checks come *before* the confidence check, and that ordering is

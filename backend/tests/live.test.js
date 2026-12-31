@@ -112,7 +112,7 @@ test("an order with no live mode is refused and says why", async () => {
   });
   assert.equal(r.allowed, false);
   assert.ok(r.failures.some((f) => f.name === "live_mode"));
-  assert.match(describeFailures(r), /live trading must be switched on/);
+  assert.match(describeFailures(r), /real money must be switched on/);
 });
 
 test("a malformed order fails the sanity checks", async () => {

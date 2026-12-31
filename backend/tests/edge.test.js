@@ -11,16 +11,14 @@ import { kellyFraction, kellySize, clearsCost } from "../src/ml/sizing.js";
 import { liveTradingEnabled, executeOrder } from "../src/services/executor.js";
 import { liveReadiness } from "../src/services/gate.js";
 import { riskProfile, applyProfile, describeProfile } from "../src/ml/riskprofile.js";
-import { capabilities, describeCapabilities, TRADING_MODES, AUTHORITIES, CUSTODIES } from "../src/services/capabilities.js";
+import { capabilities, describeCapabilities, TRADING_MODES, AUTHORITIES } from "../src/services/capabilities.js";
 import { fetchIntraday, mergeBars, lastBarTime } from "../src/ml/intraday.js";
-import { SESSION_LIMITS } from "../src/services/sessionkeys.js";
 import { HORIZONS, resolveHorizonDays } from "../src/ml/paper.js";
 import {
   buildProposal,
   resolveProposal,
   isLive,
   shouldPropose,
-  describeMode,
   PROPOSAL_STATUS,
 } from "../src/services/assisted.js";
 import { readFileSync } from "node:fs";
@@ -452,13 +450,6 @@ test("a refused gate stops the proposal before the user is asked", () => {
   assert.match(r.why, /model not promoted/);
 });
 
-test("the mode description never claims more autonomy than exists", () => {
-  // The UI must not let "assisted" read as hands-off.
-  assert.match(describeMode("assisted"), /You sign each trade/);
-  assert.match(describeMode("autonomous"), /trades on its own/);
-  assert.match(describeMode("paper"), /No orders leave this machine/);
-});
-
 test("readiness reports the deployment kill switch, not just per-device consent", async () => {
   // The hole this closes: a device could be told "ready, go live", confirm
   // through the modal, and then have every order park as queued_live because the
@@ -622,38 +613,17 @@ test("no slider position means no invented limits", async () => {
 
 /* ── orthogonal capabilities ──────────────────────────────────────────────── */
 
-test("the three axes are independent, not one mode in disguise", () => {
-  // Every combination must be classified, including the ones that look odd.
-  // The old single `trade_style` field admitted nonsense like "assisted paper".
-  const cases = [
-    [{ trading_mode: "paper", trade_authority: "auto", custody: "wallet" }, "isPaper"],
-    [{ trading_mode: "live", trade_authority: "auto", custody: "cex_key" }, "canSignServerSide"],
-    [{ trading_mode: "live", trade_authority: "approve", custody: "cex_key" }, "isAssisted"],
-    [{ trading_mode: "live", trade_authority: "approve", custody: "wallet" }, "isAssisted"],
-  ];
-  for (const [settings, flag] of cases) {
-    const c = capabilities(settings);
-    assert.equal(c[flag], true, `${JSON.stringify(settings)} should be ${flag}`);
-  }
+test("mode and authority are independent", () => {
+  assert.equal(capabilities({ trading_mode: "paper", trade_authority: "auto" }).isPaper, true);
+  assert.equal(capabilities({ trading_mode: "live", trade_authority: "auto" }).isAutonomous, true);
+  assert.equal(capabilities({ trading_mode: "live", trade_authority: "approve" }).isAssisted, true);
 });
 
-test("live + auto + wallet cannot sign, and must not pretend to", () => {
-  // A wallet key cannot be signed server-side without session keys, which are not
-  // built. The dangerous failure is this cell *appearing* autonomous while placing
-  // nothing, so it must resolve to no signing capability at all.
-  const c = capabilities({ trading_mode: "live", trade_authority: "auto", custody: "wallet" });
-  assert.equal(c.canSignServerSide, false);
-  assert.equal(c.isAutonomous, true, "the setting is autonomous even though it cannot act");
-  assert.match(describeCapabilities(c), /session keys/, "must say why it cannot trade");
-});
-
-test("unknown values fail closed on every axis", () => {
-  const c = capabilities({ trading_mode: "LIVE", trade_authority: "yolo", custody: "ledger" });
+test("unknown values fail closed", () => {
+  const c = capabilities({ trading_mode: "LIVE", trade_authority: "yolo" });
   assert.equal(c.trading_mode, "paper", "unknown mode must not unlock live");
-  // The dangerous value on this axis is `auto`, so an unrecognised authority must
-  // not default to it.
   assert.equal(c.trade_authority, "approve", "unknown authority must default to the human");
-  assert.equal(c.canSignServerSide, false);
+  assert.equal(c.isAutonomous, false);
 });
 
 test("an empty settings object is paper and cannot trade", () => {
@@ -661,30 +631,21 @@ test("an empty settings object is paper and cannot trade", () => {
   assert.equal(c.isPaper, true);
   assert.equal(c.isAutonomous, false);
   assert.equal(c.isAssisted, false);
-  assert.equal(c.canSignServerSide, false);
 });
 
-test("paper always wins, whatever the other two axes say", () => {
-  // Simulation is absolute. A hand-edited settings row must not be able to route
-  // an order to a venue by pairing paper mode with the other two switches.
-  for (const authority of ["auto", "approve"]) {
-    for (const custody of ["cex_key", "wallet"]) {
-      const c = capabilities({ trading_mode: "paper", trade_authority: authority, custody });
-      assert.equal(c.isPaper, true);
-      assert.equal(c.isAutonomous, false, `paper + ${authority} + ${custody} must not be autonomous`);
-      assert.equal(c.canSignServerSide, false);
-    }
+test("paper always wins, whatever the authority says", () => {
+  // A hand-edited settings row must not route an order to a venue in practice mode.
+  for (const trade_authority of AUTHORITIES) {
+    const c = capabilities({ trading_mode: "paper", trade_authority });
+    assert.equal(c.isPaper, true);
+    assert.equal(c.isAutonomous, false);
   }
 });
 
 test("every combination is described, so the UI never has to infer", () => {
-  for (const m of TRADING_MODES) {
-    for (const a of AUTHORITIES) {
-      for (const c of CUSTODIES) {
-        const caps = capabilities({ trading_mode: m, trade_authority: a, custody: c });
-        const d = describeCapabilities(caps);
-        assert.ok(d && d.length > 20, `${m}/${a}/${c} has no description`);
-      }
+  for (const trading_mode of TRADING_MODES) {
+    for (const trade_authority of AUTHORITIES) {
+      assert.ok(describeCapabilities(capabilities({ trading_mode, trade_authority })).length > 20);
     }
   }
 });
@@ -744,180 +705,6 @@ test("an unsupported interval is rejected, not silently defaulted", async () => 
     () => fetchIntraday("SOLUSDT", { interval: "7m", getJSON: async () => [], base: "x" }),
     /unsupported interval/,
   );
-});
-
-/* ── solana swap quoting ──────────────────────────────────────────────────── */
-
-test("a quote that is too deep to fill is refused, not proposed", async () => {
-  // On long-tail Solana, depth is the binding constraint. A route with 8% price
-  // impact can quote a price the trade cannot actually reach, and asking a user
-  // to sign it wastes their time and their gas.
-  const { quoteSwap } = await import("../src/services/solana.js");
-  const deep = await quoteSwap({
-    inputMint: "So11111111111111111111111111111111111111112",
-    outputMint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-    amount: 1_000_000,
-    getJson: async () => ({ inAmount: "1000000", outAmount: "900000", priceImpactPct: 0.08, routePlan: [{}] }),
-  });
-  assert.equal(deep.acceptable, false);
-  assert.match(deep.why, /too deep/);
-  assert.equal(deep.priceImpactBps, 800);
-});
-
-test("a viable route is accepted and its depth reported in bps", async () => {
-  const { quoteSwap } = await import("../src/services/solana.js");
-  const ok = await quoteSwap({
-    inputMint: "A", outputMint: "B", amount: 1_000_000,
-    getJson: async () => ({ inAmount: "1000000", outAmount: "990000", priceImpactPct: 0.001, routePlan: [{}, {}] }),
-  });
-  assert.equal(ok.acceptable, true);
-  assert.equal(ok.priceImpactBps, 10);
-  assert.equal(ok.routeHops, 2);
-});
-
-test("a malformed quote is refused rather than priced optimistically", async () => {
-  // A missing outAmount means the route is unknown. Treating that as viable would
-  // be inventing an edge from absent data.
-  const { quoteSwap } = await import("../src/services/solana.js");
-  const r = await quoteSwap({
-    inputMint: "A", outputMint: "B", amount: 1,
-    getJson: async () => ({ inAmount: "1" }),
-  });
-  assert.equal(r.acceptable, false, "a quote with no output must not be tradable");
-});
-
-test("bad inputs are rejected before any network call", async () => {
-  const { quoteSwap } = await import("../src/services/solana.js");
-  await assert.rejects(() => quoteSwap({ outputMint: "B", amount: 1, getJson: async () => ({}) }), /both mints/);
-  await assert.rejects(() => quoteSwap({ inputMint: "A", outputMint: "B", amount: 0, getJson: async () => ({}) }), /positive/);
-});
-
-test("the input currency matches the trade's direction", async () => {
-  // A BUY spends quote currency to acquire the token; a SELL spends the token.
-  // Getting this backwards produces a quote for the opposite trade, which still
-  // looks plausible and would invert the position.
-  const { inputMintFor, MINTS } = await import("../src/services/solana.js");
-  assert.equal(inputMintFor("BUY", "TOKEN"), MINTS.USDC);
-  assert.equal(inputMintFor("SELL", "TOKEN"), "TOKEN");
-});
-
-test("the server builds an unsigned transaction and never a signature", async () => {
-  const { buildSwapTransaction } = await import("../src/services/solana.js");
-  const res = await buildSwapTransaction({
-    quote: { inAmount: "1", outAmount: "2" },
-    userPublicKey: "11111111111111111111111111111111",
-    getJson: async () => ({ swapTransaction: "AQAAAA", lastValidBlockHeight: 999 }),
-  });
-  assert.equal(res.requiresUserSignature, true);
-  assert.equal(res.transaction, "AQAAAA");
-  // Nothing that could sign or broadcast may exist on this object. If it did, the
-  // server would be a custodian and the entire design premise would be false.
-  const json = JSON.stringify(res).toLowerCase();
-  assert.equal(json.includes("secretkey"), false);
-  assert.equal(json.includes("privatekey"), false);
-  assert.equal(json.includes("signer"), false);
-});
-
-test("building a transaction without a user key is refused", async () => {
-  const { buildSwapTransaction } = await import("../src/services/solana.js");
-  await assert.rejects(
-    () => buildSwapTransaction({ quote: {}, userPublicKey: null, getJson: async () => ({}) }),
-    /public key is required/,
-  );
-});
-
-/* ── session keys ─────────────────────────────────────────────────────────── */
-
-test("a session key is bounded, and the bounds are not the caller's to choose", () => {
-  // These limits are the entire safety argument. A user who can set "unlimited,
-  // never expires" from a settings screen will, and a leak then means a total loss.
-  assert.ok(SESSION_LIMITS.ttlHours <= 24, "a session must expire");
-  assert.ok(SESSION_LIMITS.maxTotalUsd <= 1000);
-  assert.ok(SESSION_LIMITS.maxPerTradeUsd < SESSION_LIMITS.maxTotalUsd,
-    "a per-trade ceiling must be tighter than the total, or the total means nothing");
-  assert.ok(Object.isFrozen(SESSION_LIMITS), "the limits must not be mutable at runtime");
-});
-
-test("a session cannot open a position larger than its per-trade ceiling", async () => {
-  const { canSpend, SESSION_LIMITS } = await import("../src/services/sessionkeys.js");
-  const session = { spentUsd: 0, createdAtMs: Date.now(), expiresAtBlock: 999999 };
-  const big = canSpend(session, SESSION_LIMITS.maxPerTradeUsd + 1);
-  assert.equal(big.ok, false);
-  assert.match(big.why, /per-trade ceiling/);
-  assert.equal(canSpend(session, SESSION_LIMITS.maxPerTradeUsd).ok, true);
-});
-
-test("spend limits are cumulative, so the total means something", async () => {
-  // Checking only the per-trade figure would let a session that already spent $450
-  // open one $100 position and total $550 - over its own ceiling.
-  const { canSpend, SESSION_LIMITS } = await import("../src/services/sessionkeys.js");
-  const nearlyDone = {
-    spentUsd: SESSION_LIMITS.maxTotalUsd - 50,
-    createdAtMs: Date.now(),
-    expiresAtBlock: 999999,
-  };
-  assert.equal(canSpend(nearlyDone, 40).ok, true);
-  const over = canSpend(nearlyDone, 60);
-  assert.equal(over.ok, false);
-  assert.match(over.why, /allowance remains/);
-});
-
-test("an expired session is refused even with budget left", async () => {
-  const { sessionUsable } = await import("../src/services/sessionkeys.js");
-  const old = { spentUsd: 0, createdAtMs: Date.now() - 25 * 3600000, expiresAtBlock: 999999 };
-  const r = sessionUsable(old);
-  assert.equal(r.ok, false);
-  assert.match(r.why, /older than 24 hours/);
-  // And on-chain block height is checked too, not just the local clock.
-  const byBlock = { spentUsd: 0, createdAtMs: Date.now(), expiresAtBlock: 100, currentBlock: 200 };
-  assert.equal(sessionUsable(byBlock).ok, false);
-});
-
-test("a spent session is refused", async () => {
-  const { sessionUsable, SESSION_LIMITS } = await import("../src/services/sessionkeys.js");
-  const done = { spentUsd: SESSION_LIMITS.maxTotalUsd, createdAtMs: Date.now(), expiresAtBlock: 999999 };
-  assert.equal(sessionUsable(done).ok, false);
-  assert.equal(sessionUsable(null).ok, false, "no session must not mean unlimited");
-});
-
-test("a session with no permitted programs is refused, not silently useless", async () => {
-  // Accepted-but-empty would look meaningful in the wallet prompt and authorise
-  // nothing, which is the worst of both outcomes.
-  const { buildSessionApproval } = await import("../src/services/sessionkeys.js");
-  // These throw synchronously - they validate before any await - so assert.throws.
-  assert.throws(() => buildSessionApproval({ payer: "P", programs: [], authoritySeed: "K" }), /no permitted programs/);
-  const ok = buildSessionApproval({ payer: "P", programs: ["JUP"], authoritySeed: "K" });
-  assert.equal(ok.sessionPubkey, "K");
-  assert.equal(ok.instructions.length, 1);
-});
-
-test("revocation is unconditional", async () => {
-  const { buildRevocation } = await import("../src/services/sessionkeys.js");
-  // A session that is only revocable while everything is healthy is not revocable.
-  const r = buildRevocation("AUTHORITY");
-  assert.ok(r.instructions.length);
-  assert.match(JSON.stringify(r), /revoke/);
-  assert.throws(() => buildRevocation(""), /authority address is required/);
-});
-
-test("the session never contains anything that could be a seed or main key", async () => {
-  const { buildSessionApproval, buildRevocation, SESSION_LIMITS } = await import("../src/services/sessionkeys.js");
-  const blob = JSON.stringify({
-    approval: buildSessionApproval({ payer: "P", programs: ["JUP"], authoritySeed: "SESSIONPUB" }),
-    revocation: buildRevocation("P"),
-    limits: SESSION_LIMITS,
-  }).toLowerCase();
-  for (const forbidden of ["secretkey", "privatekey", "seed", "mnemonic", "seedphrase"]) {
-    assert.equal(blob.includes(forbidden), false, `session objects must never carry "${forbidden}"`);
-  }
-});
-
-test("the session shows its user exactly what remains", async () => {
-  const { sessionRemaining } = await import("../src/services/sessionkeys.js");
-  const r = sessionRemaining({ spentUsd: 200, createdAtMs: Date.now() });
-  assert.equal(r.spentUsd, 200);
-  assert.equal(r.totalUsd - r.remainingUsd, 200, "remaining and spent must reconcile");
-  assert.ok(r.expiresInHours > 0 && r.expiresInHours <= 24);
 });
 
 /* ── route wiring ────────────────────────────────────────────────────────── */
@@ -999,10 +786,15 @@ test("every route in the API contract is registered", () => {
     ["get", "/paper"],
     ["get", "/trades"],
     ["post", "/trades/execute"],
+    ["post", "/trades/:id/close"],
+    ["delete", "/exchanges/:id"],
     // self-improvement
     ["get", "/improvement"],
     ["get", "/improvement/progress"],
-    ["post", "/improvement/run"],
+    ["get", "/strategies"],
+    ["put", "/strategies/:id"],
+    ["get", "/progress"],
+    ["put", "/progress"],
     ["get", "/models/board"],
     // auto-execution
     ["get", "/autoexec"],
@@ -1018,12 +810,7 @@ test("every route in the API contract is registered", () => {
     // assisted mode
     ["get", "/proposals"],
     ["post", "/proposals/:id/decline"],
-    ["post", "/proposals/:id/signed"],
-    ["post", "/wallet/swap"],
-    ["get", "/session-key"],
-    ["post", "/session-key/open"],
-    ["post", "/session-key/confirmed"],
-    ["post", "/session-key/revoke"],
+    ["post", "/proposals/:id/confirm"],
   ];
   const missing = required
     .filter(([method, path]) => !src.includes(`${method}("${path}"`))

@@ -1,3 +1,4 @@
+import { viewOf } from "./lab.js";
 import { predict, predictBest } from "./predict.js";
 
 /**
@@ -15,6 +16,7 @@ export function composeNote(snapshot, prediction) {
       name: snapshot.name ?? snapshot.symbol,
       chain: snapshot.chain ?? "coingecko",
       source: snapshot.source ?? "coingecko",
+      address: snapshot.address ?? null,
     },
     market: {
       price_usd: snapshot.price_usd ?? null,
@@ -65,8 +67,33 @@ export function formatPrice(n) {
   return `$${n.toExponential(2)}`;
 }
 
+/**
+ * The strategies' opinion on a listed coin, in the prediction shape. Null when
+ * they have none, which hands over to the other predictors.
+ */
+async function strategyPrediction(snapshot) {
+  if (snapshot.source !== "binance") return null;
+  const view = await viewOf(snapshot.symbol).catch(() => null);
+  if (!view) return null;
+  const { pick, strategy, evidence } = view;
+  const context = evidence.lines.join(" ");
+  if (!pick) {
+    return {
+      signal: "HOLD", probability: null, confidence: 0.3, target_price: null, stop_price: null, horizon: "3d",
+      reason: `None of the strategies see a good moment to buy, so we are waiting. ${context}`.trim(), model: "strategies", basis: "strategy",
+    };
+  }
+  return {
+    signal: "LONG",
+    probability: pick.probability ?? null,
+    confidence: strategy.level === "proven" ? 0.8 : strategy.level === "weak" ? 0.4 : 0.6,
+    target_price: Number(pick.take_profit), stop_price: Number(pick.stop_loss), horizon: "3d",
+    reason: `${strategy.name}: ${strategy.plain} ${context}`.trim(), model: pick.strategy, basis: "strategy",
+  };
+}
+
 export async function research(snapshot) {
-  const prediction = (await predictBest(snapshot)) ?? predict(snapshot);
+  const prediction = (await strategyPrediction(snapshot)) ?? (await predictBest(snapshot)) ?? predict(snapshot);
   return composeNote(snapshot, prediction);
 }
 

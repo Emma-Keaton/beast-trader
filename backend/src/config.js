@@ -22,6 +22,7 @@ loadEnv(path.join(__dirname, "..", "..", ".env"));
 
 /** Vercel sets this. Its filesystem is read-only apart from /tmp. */
 const onVercel = Boolean(process.env.VERCEL);
+const https = (v) => (/^https:\/\//.test(v ?? "") ? v.replace(/\/+$/, "") : "");
 const list = (v) => String(v || "").split(",").map((x) => x.trim()).filter(Boolean);
 
 export const config = {
@@ -31,7 +32,11 @@ export const config = {
   corsOrigins: list(process.env.CORS_ORIGINS),
   /** Shared secret for the scheduler (Supabase pg_cron) calling /api/cron/*. */
   cronSecret: process.env.CRON_SECRET || "",
+  /** This server's own address. Vercel provides its production domain. */
+  publicUrl: https(process.env.PUBLIC_URL) || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : ""),
   telegram: {
+    /** Where the Mini App lives. Defaults to the first allowed web origin. */
+    webAppUrl: https(process.env.WEB_APP_URL) || https(list(process.env.CORS_ORIGINS)[0]),
     botToken: process.env.BOT_TOKEN || "",
     /** Echoed by Telegram in a header on every webhook call. */
     webhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET || "",
@@ -48,6 +53,22 @@ export const config = {
     model: process.env.LLM_MODEL || "",
     timeoutMs: Number(process.env.LLM_TIMEOUT_MS || 4000),
   },
+  /**
+   * Trading wallets for on-chain coins. All six come from `npm run privy:setup`;
+   * with any missing, on-chain trades stay in practice mode.
+   */
+  privy: {
+    appId: process.env.PRIVY_APP_ID || "",
+    appSecret: process.env.PRIVY_APP_SECRET || "",
+    authorizationKey: process.env.PRIVY_AUTHORIZATION_KEY || "",
+    signerId: process.env.PRIVY_SIGNER_ID || "",
+    policies: { ethereum: process.env.PRIVY_POLICY_EVM || "", solana: process.env.PRIVY_POLICY_SOLANA || "" },
+  },
+  jupiterApiKey: process.env.JUPITER_API_KEY || "",
+  /** Your own chain connections, tried before the free public ones. */
+  rpc: Object.fromEntries(
+    Object.entries({ solana: "SOLANA", ethereum: "ETH", base: "BASE", arbitrum: "ARBITRUM", bsc: "BSC", polygon: "POLYGON", avalanche: "AVALANCHE" }).map(([chain, name]) => [chain, https(process.env[`${name}_RPC_URL`] || "")]),
+  ),
   port: Number(process.env.PORT || 8787),
   jwtSecret: process.env.JWT_SECRET || crypto.randomBytes(32).toString("hex"),
   jwtTtlDays: 30,

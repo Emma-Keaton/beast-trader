@@ -5,6 +5,7 @@ import { requireDevice } from "./auth.js";
 import { rateLimit } from "./core/ratelimit.js";
 import { publicRouter, deviceRouter } from "./routes/index.js";
 import { signalsRouter } from "./routes/signals.js";
+import { walletRouter } from "./routes/wallet.js";
 import { cronRouter } from "./routes/cron.js";
 import { telegramRouter } from "./routes/telegram.js";
 
@@ -27,7 +28,7 @@ export function createApp() {
 
   app.use("/api/auth", rateLimit({ max: 20 }));
   app.use("/api", rateLimit({ max: 240 }), publicRouter);
-  app.use("/api", requireDevice, deviceRouter, signalsRouter);
+  app.use("/api", requireDevice, deviceRouter, signalsRouter, walletRouter);
 
   app.use((_req, res) => res.status(404).json({ error: "not found" }));
   app.use((err, _req, res, _next) => {

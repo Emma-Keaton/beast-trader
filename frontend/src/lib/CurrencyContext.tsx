@@ -12,7 +12,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, type FxRates } from "./api";
-import { fmtMoney, fmtMoneyCompact, type Currency } from "./currency";
+import { fmtAmount, fmtMoney, fmtMoneyCompact, type Currency } from "./currency";
 
 const KEY = "beast_currency";
 
@@ -26,7 +26,10 @@ type Ctx = {
   fx: FxRates;
   /** False when the rate provider is down, so the UI can say so. */
   live: boolean;
+  /** Prices: enough digits to be useful for very cheap coins. */
   fmt: (usd: number | null | undefined) => string;
+  /** Amounts of money: two decimals. */
+  amount: (usd: number | null | undefined) => string;
   fmtCompact: (usd: number | null | undefined) => string;
 };
 
@@ -70,6 +73,7 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
       fx,
       live: fx.available !== false && currency === "USD" ? true : Boolean(fx.rates?.[currency]),
       fmt: (usd) => fmtMoney(usd, currency, rate),
+      amount: (usd) => fmtAmount(usd, currency, rate),
       fmtCompact: (usd) => fmtMoneyCompact(usd, currency, rate),
     }),
     [currency, setCurrency, rate, fx],

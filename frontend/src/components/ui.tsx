@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
@@ -9,8 +10,8 @@ export function cx(...a: Parameters<typeof clsx>) {
   return twMerge(clsx(a));
 }
 
-export function Card({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cx("card", className)}>{children}</div>;
+export function Card({ className, id, children }: { className?: string; id?: string; children: ReactNode }) {
+  return <div id={id} className={cx("card scroll-mt-20", className)}>{children}</div>;
 }
 
 export function DeltaPill({ value }: { value?: number | null }) {
@@ -53,7 +54,7 @@ export function SignalChip({ signal }: { signal: Prediction["signal"] | string }
 
 export function ChainBadge({ chain, source }: { chain?: string | null; source?: string }) {
   if ((!chain || chain === "coingecko") && source === "dexscreener") {
-    return <span className="chip bg-violet-500/10 text-violet-600 dark:text-violet-300">On a DEX</span>;
+    return <span className="chip bg-violet-500/10 text-violet-600 dark:text-violet-300">On-chain</span>;
   }
   if (!chain || chain === "coingecko") {
     return <span className="chip bg-sky-500/10 text-sky-600 dark:text-sky-300">On an exchange</span>;
@@ -237,7 +238,7 @@ export function StarButton({
         onToggle();
       }}
       className={cx(
-        "rounded-full p-1.5 transition active:scale-90 disabled:opacity-40",
+        "-mr-2 -mt-1 grid h-10 w-10 shrink-0 place-items-center rounded-full transition active:scale-90 disabled:opacity-40",
         starred ? "text-alpha" : "text-slate-400 hover:text-alpha",
       )}
     >
@@ -302,7 +303,8 @@ export function ConfirmModal({
   }, [open]);
 
   if (!open) return null;
-  return (
+  // On the page body: inside an animated page, "fixed" would only cover that page.
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
       role="dialog"
@@ -332,7 +334,7 @@ export function ConfirmModal({
       }}
     >
       <div className="relative w-full max-w-md rounded-2xl border border-white/10 bg-slate-900 p-6 shadow-2xl">
-        <h2 id="confirm-title" className="text-lg font-semibold text-white">
+        <h2 id="confirm-title" className="pr-8 text-lg font-semibold text-white">
           {title}
           {/* An explicit close control. This dialog is about a decision the user
               has every right to defer, so "not yet" needs to be reachable in one
@@ -369,7 +371,8 @@ export function ConfirmModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 

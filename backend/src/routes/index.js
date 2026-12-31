@@ -1,14 +1,12 @@
 import { Router } from "express";
 import { isDeviceId, issueToken, telegramIdentity, verifyInitData } from "../auth.js";
 import { config, productionProblems, usingSupabase } from "../config.js";
-import { deleteRow, encryptSecret, getSettings, insertRow, listCollection, putSettings, updateRow, verifySupabase } from "../store.js";
+import { deleteRow, editSettings, encryptSecret, findRows, getProgress, getSettings, insertRow, listCollection, setProgress, updateRow, verifySupabase } from "../store.js";
 import { setTradingMode } from "../services/gate.js";
 import { SUPPORTED_EXCHANGES } from "../services/exchange.js";
-import { PROPOSAL_STATUS, isLive } from "../services/assisted.js";
+import { PROPOSAL_STATUS, confirmProposal, isLive } from "../services/assisted.js";
 import { applyRiskProfile, describeProfile, riskProfile } from "../ml/riskprofile.js";
-import { capabilities, describeCapabilities, TRADING_MODES, AUTHORITIES, CUSTODIES } from "../services/capabilities.js";
-import { quoteSwap, buildSwapTransaction } from "../services/solana.js";
-import { SESSION_LIMITS, buildSessionApproval, buildRevocation, sessionUsable, sessionRemaining } from "../services/sessionkeys.js";
+import { capabilities, describeCapabilities, TRADING_MODES, AUTHORITIES } from "../services/capabilities.js";
 
 /**
  * Venues whose API requires a passphrase alongside key and secret.
@@ -31,14 +29,21 @@ import {
 import { marketSnapshot, crossCheck } from "../services/snapshot.js";
 import { clientHealth } from "../core/http.js";
 import { research } from "../services/research.js";
-import { executeOrder, planOrder, liveTradingEnabled } from "../services/executor.js";
+import { executeOrder, planOrder, liveTradingEnabled, settleOrder } from "../services/executor.js";
 import { manualRefresh, runOnce } from "../services/poller.js";
 import { modelInfo } from "../ml/registry.js";
 import { paperStats } from "../ml/paper.js";
 import { board, loadBoard } from "../ml/scoreboard.js";
 import { runAutoExecutor, status as autoexecStatus, readiness as liveReadinessFor } from "../services/autoexec.js";
-import { improvementReport, learningProgress, runImprovementCycle } from "../services/improve.js";
+import { improvementReport, learningProgress } from "../services/improve.js";
 import { rateLimit } from "../core/ratelimit.js";
+import { priceNow, report as labReport } from "../services/lab.js";
+import { closeOnExchange, heldOnExchange } from "../services/exchangePositions.js";
+import { closePosition } from "../services/onchain/trade.js";
+import { syncSafety } from "../services/safety.js";
+import { costOf } from "../ml/lab/record.js";
+import { practiceRecord } from "../services/practice.js";
+import { STRATEGY_IDS } from "../ml/lab/strategies.js";
 
 /**
  * Express 4 does not await async handlers, so a rejected promise never
@@ -311,7 +316,8 @@ deviceRouter.post("/research", ah(async (req, res) => {
 
 deviceRouter.get("/signals", ah(async (req, res) => {
   const logs = await listCollection("research_logs", req.deviceId, "created_at.desc");
-  res.json(logs.slice(0, 60));
+  // Executor decisions share this table; only opinions about coins belong here.
+  res.json(logs.filter((l) => l.data_json?.prediction).slice(0, 60));
 }));
 
 // The live paper-trading record for this device — how the AI's calls have
@@ -383,18 +389,42 @@ publicRouter.get("/autoexec", (_req, res) => {
   res.json(autoexecStatus());
 });
 
-deviceRouter.post("/autoexec/run", ah(async (req, res) => {
-  res.json(await runAutoExecutor(req.deviceId, { chains: req.body?.chains }));
+/** Copy any fresh picks into this account now, instead of at the next pass. */
+deviceRouter.post("/autoexec/run", rateLimit({ max: 5, key: (req) => req.deviceId }), ah(async (req, res) => {
+  res.json(await runAutoExecutor(req.deviceId));
+}));
+
+/** The strategies, their records, and this user's own practice results. */
+deviceRouter.get("/strategies", ah(async (req, res) => {
+  const [lab, practice, settings] = await Promise.all([labReport(), practiceRecord(req.deviceId), getSettings(req.deviceId)]);
+  const off = Array.isArray(settings?.strategies_off) ? settings.strategies_off : [];
+  res.json({ ...lab, strategies: lab.strategies.map((s) => ({ ...s, on: !off.includes(s.id) })), practice, autopilot: settings?.autopilot !== false });
+}));
+
+/** Turn one strategy on or off for this user. */
+deviceRouter.put("/strategies/:id", ah(async (req, res) => {
+  if (!STRATEGY_IDS.includes(req.params.id)) return res.status(404).json({ error: "no such strategy" });
+  if (typeof req.body?.on !== "boolean") return res.status(400).json({ error: "on must be true or false" });
+  await editSettings(req.deviceId, (s) => {
+    const off = new Set(Array.isArray(s.strategies_off) ? s.strategies_off : []);
+    if (req.body.on) off.delete(req.params.id);
+    else off.add(req.params.id);
+    return { ...s, strategies_off: [...off] };
+  });
+  res.json({ id: req.params.id, on: req.body.on });
+}));
+
+/** Which introductions this user has finished. */
+deviceRouter.get("/progress", ah(async (req, res) => {
+  res.json(await getProgress(req.deviceId));
+}));
+
+deviceRouter.put("/progress", ah(async (req, res) => {
+  res.json(await setProgress(req.deviceId, req.body));
 }));
 
 deviceRouter.get("/live/readiness", ah(async (req, res) => {
   res.json(await liveReadinessFor(req.deviceId));
-}));
-
-// Force a cycle now. Useful after seeding data or when debugging, and it still
-// obeys every gate: a forced run can still only ever *propose* a challenger.
-deviceRouter.post("/improvement/run", rateLimit({ windowMs: 600_000, max: 2, key: (req) => req.deviceId }), ah(async (_req, res) => {
-  res.json(await runImprovementCycle({ force: true }));
 }));
 
 // trades (paper by default)
@@ -402,10 +432,35 @@ deviceRouter.get("/trades", ah(async (req, res) => {
   res.json(await listCollection("orders", req.deviceId, "created_at.desc"));
 }));
 
+/** End one open trade now, practice or real, at the user's request. */
+deviceRouter.post("/trades/:id/close", rateLimit({ max: 10, key: (req) => req.deviceId }), ah(async (req, res) => {
+  const [o] = await findRows("orders", { id: req.params.id, device_id: req.deviceId }, { limit: 1 });
+  if (!o) return res.status(404).json({ error: "That trade was not found." });
+  const closed = () => res.status(409).json({ error: "This trade is already closed or being sold." });
+  if (o.status !== "filled_paper" && o.status !== "filled_live") return closed();
+  if (o.mode === "live") {
+    if (!liveTradingEnabled()) return res.status(409).json({ error: "Live trading is switched off on the server. You can still sell on the exchange or move your coins out." });
+    const safety = await syncSafety();
+    if (!safety.ok || safety.halted) return res.status(409).json({ error: "Trading is paused for everyone right now. You can still sell on the exchange or move your coins out." });
+    if (o.venue === "dex") {
+      const done = await closePosition(o, "you chose to sell");
+      return done ? res.json(done) : closed();
+    }
+  }
+  const price = await priceNow(o).catch(() => null) ?? (o.venue === "dex" ? null : (await marketSnapshot({ symbol: o.symbol }).catch(() => null))?.price_usd);
+  if (!price) return res.status(503).json({ error: "We can't get a price for this coin right now. Please try again in a moment." });
+  if (o.mode === "live") {
+    const done = await closeOnExchange(o, price, "you chose to sell");
+    return done ? res.json(done) : closed();
+  }
+  if (!(await settleOrder(o, price, { why: "you chose to sell", cost: costOf(o.venue) }))) return closed();
+  res.json((await findRows("orders", { id: o.id }, { limit: 1 }))[0]);
+}));
+
 deviceRouter.post("/trades/execute", ah(async (req, res) => {
-  const { symbol, signal, chain } = req.body || {};
+  const { symbol, signal, chain, address } = req.body || {};
   if (!symbol || !signal) return res.status(400).json({ error: "symbol and signal required" });
-  const snapshot = await marketSnapshot({ symbol, chain });
+  const snapshot = await marketSnapshot({ symbol, chain, address: typeof address === "string" && address ? address : undefined });
   if (!snapshot?.price_usd) return res.status(404).json({ error: "We couldn't find that coin's price." });
   const settings = (await getSettings(req.deviceId)) || {};
   const plan = planOrder(
@@ -433,8 +488,9 @@ deviceRouter.get("/settings", ah(async (req, res) => {
 
 deviceRouter.put("/settings", ah(async (req, res) => {
   const incoming = req.body || {};
+  const problem = settingsProblem(incoming);
+  if (problem) return res.status(400).json({ error: problem });
   const current = (await getSettings(req.deviceId)) || {};
-  const next = { ...current };
   // `trading_mode` is deliberately NOT in this whitelist. It used to be, which
   // meant `PUT /settings {trading_mode: "live"}` wrote the mode straight to
   // storage and skipped `liveReadiness()` entirely — the one-way, hard-to-undo
@@ -442,9 +498,6 @@ deviceRouter.put("/settings", ah(async (req, res) => {
   // unguarded write. A confirmation dialog in the UI does not close that hole,
   // because the endpoint is the trust boundary and any client can call it
   // directly. The dedicated route below is now the only way to go live.
-  for (const k of ["autopilot", "poll_interval_ms", "max_order_usd", "auto_trade_min_confidence", "wallet_address", "wallet_chain", "exchange_id", "trade_authority", "custody"]) {
-    if (incoming[k] !== undefined) next[k] = incoming[k];
-  }
   // A request that *tried* to switch modes gets a 409 pointing at the guarded
   // path, rather than silently ignoring the intent and reporting success.
   if (incoming.trading_mode !== undefined && incoming.trading_mode !== current.trading_mode) {
@@ -477,29 +530,49 @@ deviceRouter.put("/settings", ah(async (req, res) => {
    * `"••••saved"`) would otherwise wipe every key on any unrelated settings save.
    */
   const incomingExchanges = incoming.exchanges;
-  if (incomingExchanges && typeof incomingExchanges === "object") {
-    const existing = { ...(current.exchanges ?? {}) };
-    for (const [id, creds] of Object.entries(incomingExchanges)) {
-      if (!creds || typeof creds !== "object") continue;
-      const prev = existing[id] ?? {};
-      const clean = (v) => (typeof v === "string" && v && !v.startsWith("•") ? encryptSecret(v, req.deviceId) : undefined);
-      const merged = {
-        ...prev,
-        apiKey: clean(creds.apiKey) ?? prev.apiKey,
-        apiSecret: clean(creds.apiSecret) ?? prev.apiSecret,
-        // OKX and some KuCoin configurations require a passphrase; Binance and
-        // Coinbase reject one. Sent only when provided, never invented.
-        passphrase: clean(creds.passphrase) ?? prev.passphrase,
-      };
-      // Only persist a venue that is actually usable. A half-filled form should
-      // not leave a row that `liveReadiness()` counts as "connected".
-      if (merged.apiKey && merged.apiSecret) existing[id] = merged;
+  const saved = await editSettings(req.deviceId, (now) => {
+    const next = { ...now };
+    for (const k of Object.keys(SETTING_RULES)) if (incoming[k] !== undefined) next[k] = incoming[k];
+    if (incoming.max_order_usd !== undefined) {
+      // Their own ceiling. The risk slider can go below it but never above.
+      next.own_max_order_usd = incoming.max_order_usd;
+      if (Number.isFinite(next.risk_level)) next.max_order_usd = Math.min(incoming.max_order_usd, riskProfile(next.risk_level).maxOrderUsd);
     }
-    next.exchanges = existing;
-  }
+    if (incomingExchanges) {
+      const existing = { ...(now.exchanges ?? {}) };
+      for (const [id, creds] of Object.entries(incomingExchanges)) {
+        if (!creds || typeof creds !== "object") continue;
+        const prev = existing[id] ?? {};
+        const clean = (v) => (typeof v === "string" && v && !v.startsWith("•") ? encryptSecret(v, req.deviceId) : undefined);
+        const merged = {
+          ...prev,
+          apiKey: clean(creds.apiKey) ?? prev.apiKey,
+          apiSecret: clean(creds.apiSecret) ?? prev.apiSecret,
+          // OKX and some KuCoin configurations require a passphrase; Binance and
+          // Coinbase reject one. Sent only when provided, never invented.
+          passphrase: clean(creds.passphrase) ?? prev.passphrase,
+        };
+        // Only persist a venue that is actually usable. A half-filled form should
+        // not leave a row that `liveReadiness()` counts as "connected".
+        if (merged.apiKey && merged.apiSecret) existing[id] = merged;
+      }
+      next.exchanges = existing;
+      // The first exchange connected is the one to trade on until they pick another.
+      if (!next.exchanges[next.exchange_id]) next.exchange_id = Object.keys(existing)[0] ?? next.exchange_id;
+    }
+    return next;
+  });
+  res.json(maskSettings(saved));
+}));
 
-  await putSettings(req.deviceId, next);
-  res.json(maskSettings(next));
+/** Forget an exchange's keys. Coins bought there stay on the exchange, but the app can no longer sell them. */
+deviceRouter.delete("/exchanges/:id", ah(async (req, res) => {
+  const held = (await heldOnExchange(req.deviceId)).filter((o) => o.exchange_id === req.params.id);
+  const saved = await editSettings(req.deviceId, (s) => {
+    const { [req.params.id]: _gone, ...exchanges } = s.exchanges ?? {};
+    return { ...s, exchanges, exchange_id: s.exchange_id === req.params.id ? (Object.keys(exchanges)[0] ?? null) : s.exchange_id };
+  });
+  res.json({ settings: maskSettings(saved), open_positions: held.length });
 }));
 
 /**
@@ -523,7 +596,7 @@ deviceRouter.put("/risk", ah(async (req, res) => {
 }));
 
 /**
- * What the app is currently allowed to do, resolved from the three settings.
+ * What the app is currently allowed to do, resolved from its settings.
  *
  * The UI needs this on load to render an accurate description without
  * reimplementing the resolution rules — and reimplementing them is how a client
@@ -536,108 +609,9 @@ deviceRouter.get("/capabilities", ah(async (req, res) => {
   res.json({
     ...caps,
     description: describeCapabilities(caps),
-    options: { trading_modes: TRADING_MODES, authorities: AUTHORITIES, custodies: CUSTODIES },
+    options: { trading_modes: TRADING_MODES, authorities: AUTHORITIES },
   });
 }));
-/**
- * Build an unsigned Solana swap transaction for the user's wallet to sign.
- *
- * This route deliberately returns a transaction and nothing more. It cannot sign,
- * cannot broadcast, and never receives a private key — the wallet extension does
- * that after the user approves it in their own UI. That boundary is what allows
- * the app to be given a token list without becoming a custodian.
- *
- * Requires assisted mode. In autonomous mode a wallet cannot sign at all (no
- * session keys yet), so a request here would produce a transaction nobody could
- * execute; refusing it is clearer than handing one over.
- */
-deviceRouter.post("/wallet/swap", ah(async (req, res) => {
-  const settings = (await getSettings(req.deviceId).catch(() => null)) ?? {};
-  if (!capabilities(settings).isAssisted) {
-    return res.status(409).json({ error: "wallet signing requires confirm-each-trade mode with wallet custody" });
-  }
-  const { inputMint, outputMint, amount, quote, slippageBps } = req.body || {};
-  try {
-    // A fresh quote is taken server-side rather than trusting a client-supplied
-    // one: between the user's view and this call the price may have moved, and a
-    // stale quote signed at a stale price is how a trade fills well away from what
-    // was shown.
-    const q = quote
-      ? await quoteSwap({ inputMint, outputMint, amount, slippageBps })
-      : await quoteSwap({ inputMint, outputMint, amount, slippageBps });
-    if (!q.acceptable) {
-      return res.status(422).json({ error: "route not viable", why: q.why, priceImpactBps: q.priceImpactBps });
-    }
-    const built = await buildSwapTransaction({ quote: q.quote, userPublicKey: settings.wallet_address });
-    res.json({ quote: { inAmount: q.inAmount, outAmount: q.outAmount, priceImpactBps: q.priceImpactBps, routeHops: q.routeHops }, ...built });
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
-}));
-
-/**
- * Session-key issuance and revocation.
- *
- * The server holds the *session* key and its spend ledger, never the user's main
- * key. A request to open a session returns an unsigned approval instruction; the
- * user signs that in their wallet, and only then is the session usable.
- *
- * Note what is deliberately absent: no endpoint accepts a seed phrase, a private
- * key, or a main wallet secret. There is no shape of request this API will take
- * one, which is the property that makes it safe to point at real funds.
- */
-deviceRouter.post("/session-key/open", ah(async (req, res) => {
-  const settings = (await getSettings(req.deviceId).catch(() => null)) ?? {};
-  const { payer, sessionPubkey } = req.body || {};
-  try {
-    const approval = buildSessionApproval({ payer, programs: req.body?.programs, authoritySeed: sessionPubkey });
-    // Recorded as pending. It becomes usable only once the client reports a
-    // signed approval, so an unsigned request cannot grant itself authority.
-    await putSettings(req.deviceId, {
-      ...settings,
-      session_key: { status: "awaiting_signature", sessionPubkey, limits: SESSION_LIMITS, spentUsd: 0, createdAtMs: Date.now() },
-    });
-    res.json({ approval, limits: SESSION_LIMITS, remaining: sessionRemaining({ spentUsd: 0, createdAtMs: Date.now() }) });
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
-}));
-
-/** Report that the user signed the approval, activating the session. */
-deviceRouter.post("/session-key/confirmed", ah(async (req, res) => {
-  const settings = (await getSettings(req.deviceId).catch(() => null)) ?? {};
-  const existing = settings.session_key;
-  if (!existing) return res.status(404).json({ error: "no session is open" });
-  await putSettings(req.deviceId, {
-    ...settings,
-    session_key: { ...existing, status: "active", expiresAtBlock: req.body?.expiresAtBlock ?? existing.expiresAtBlock },
-  });
-  res.json({ ok: true, limits: SESSION_LIMITS });
-}));
-
-/** Revoke. Always permitted, including when something has gone wrong. */
-deviceRouter.post("/session-key/revoke", ah(async (req, res) => {
-  const settings = (await getSettings(req.deviceId).catch(() => null)) ?? {};
-  const instruction = buildRevocation(settings.wallet_address);
-  // Cleared locally first. A local session that still looks active after the user
-  // asked to revoke it is the worst failure mode here, so local state is dropped
-  // regardless of whether the on-chain instruction is later broadcast.
-  await putSettings(req.deviceId, { ...settings, session_key: null });
-  res.json({ ok: true, instruction });
-}));
-
-deviceRouter.get("/session-key", ah(async (req, res) => {
-  const settings = (await getSettings(req.deviceId).catch(() => null)) ?? {};
-  const session = settings.session_key ?? null;
-  res.json({
-    session: session ? { status: session.status, ...sessionRemaining(session) } : null,
-    limits: SESSION_LIMITS,
-    usable: sessionUsable(session).ok,
-  });
-}));
-
-
-
 /**
  * Venues available to connect, so the UI never hardcodes a list.
  *
@@ -655,7 +629,7 @@ publicRouter.get("/exchanges", (_req, res) => {
 });
 
 /**
- * Proposals awaiting a signature. Assisted mode's inbox.
+ * Trades waiting for the user to confirm.
  *
  * Only live proposals by default. Expired and decided rows are excluded because
  * the common failure of a notification surface is showing a pile of stale
@@ -691,59 +665,10 @@ deviceRouter.post("/proposals/:id/decline", ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
-/**
- * Record that a proposal was signed.
- *
- * The transaction itself was signed in the wallet and submitted by the client;
- * this endpoint records the outcome so the app's ledger matches what actually
- * happened on chain. It deliberately does **not** accept a signature from an
- * autonomous path — `trade_style === "assisted"` must hold, and the client is
- * expected to have obtained the signature from the user's wallet.
- *
- * No key material is accepted, stored, or forwarded by this route. It records an
- * identifier and a status.
- */
-deviceRouter.post("/proposals/:id/signed", ah(async (req, res) => {
-  const settings = (await getSettings(req.deviceId)) || {};
-  if (!capabilities(settings).isAssisted) {
-    return res.status(409).json({ error: "proposals are only used in assisted mode" });
-  }
-  const rows = await listCollection("proposals", req.deviceId);
-  const proposal = rows.find((p) => p.id === req.params.id);
-  if (!proposal) return res.status(404).json({ error: "no such proposal" });
-  if (!isLive(proposal)) return res.status(409).json({ error: "already decided or expired", status: proposal.status });
-
-  const { signature, venueOrderId = null, failed = false, note = null } = req.body || {};
-  if (!signature || typeof signature !== "string") {
-    return res.status(400).json({ error: "a signed transaction is required" });
-  }
-  const status = failed ? PROPOSAL_STATUS.FAILED : PROPOSAL_STATUS.EXECUTED;
-  await updateRow("proposals", proposal.id, {
-    status,
-    signature,
-    venue_order_id: venueOrderId,
-    note: note ?? (failed ? "venue rejected the transaction" : "signed by user"),
-    decided_at: new Date().toISOString(),
-  });
-  // Also booked as an order, so a completed trade becomes a first-class training
-  // example via `normaliseOrders` — otherwise the one thing the app actually did
-  // would be invisible to its own retrainer.
-  await insertRow("orders", {
-    device_id: req.deviceId,
-    symbol: proposal.symbol,
-    side: proposal.side,
-    amount: proposal.amount,
-    notional_usd: proposal.notional_usd,
-    limit_price: proposal.limit_price,
-    exchange_id: proposal.venue,
-    model_basis: proposal.rationale?.model ?? null,
-    probability: proposal.rationale?.prob_up ?? null,
-    status: failed ? "live_failed" : "filled_live",
-    filled_price: proposal.limit_price,
-    venue_order_id: venueOrderId,
-    note: note ?? "signed via assisted mode",
-  });
-  res.json({ ok: true, status });
+/** Place exactly the trade that was proposed, after a fresh price check. */
+deviceRouter.post("/proposals/:id/confirm", ah(async (req, res) => {
+  const { status = 200, ...body } = await confirmProposal(req.deviceId, req.params.id);
+  res.status(status).json(body);
 }));
 
 /**
@@ -756,7 +681,7 @@ deviceRouter.post("/proposals/:id/signed", ah(async (req, res) => {
  *      confirmation cannot be bypassed by a client that renders no dialog, and
  *      so it is recorded in the request rather than assumed.
  *   3. Every `liveReadiness()` check passing — model promoted, breaker closed,
- *      an exchange connected, risk limits set.
+ *      an exchange or trading wallet connected, risk limits set.
  *
  * Failure returns the full check list rather than a bare false, so the UI can
  * show what is missing instead of "could not go live".
@@ -771,9 +696,33 @@ deviceRouter.post("/trading-mode", ah(async (req, res) => {
   }
   const result = await setTradingMode(req.deviceId, mode);
   if (!result.ok) return res.status(409).json(result);
-  await putSettings(req.deviceId, { ...(await getSettings(req.deviceId)), trading_mode: mode });
+  await editSettings(req.deviceId, (s) => ({ ...s, trading_mode: mode }));
   res.json(result);
 }));
+
+/** What each plain setting may hold. Anything else is refused, not stored. */
+const between = (lo, hi) => [(v) => typeof v === "number" && v >= lo && v <= hi, `must be a number from ${lo} to ${hi}`];
+const SETTING_RULES = {
+  autopilot: [(v) => typeof v === "boolean", "must be true or false"],
+  poll_interval_ms: between(10_000, 86_400_000),
+  max_order_usd: between(1, config.maxOrderUsd),
+  auto_trade_min_confidence: between(0, 1),
+  exchange_id: [(v) => v === "" || SUPPORTED_EXCHANGES.some((e) => e.id === v), "is not an exchange we support"],
+  trade_authority: [(v) => AUTHORITIES.includes(v), `must be one of: ${AUTHORITIES.join(", ")}`],
+  currency: [(v) => typeof v === "string" && /^[A-Z]{3}$/.test(v), "must be a three-letter code"],
+};
+
+function settingsProblem(input) {
+  for (const [k, [ok, rule]] of Object.entries(SETTING_RULES)) if (input[k] !== undefined && !ok(input[k])) return `${k} ${rule}`;
+  const x = input.exchanges;
+  if (x === undefined || x === null) return null;
+  if (typeof x !== "object" || Array.isArray(x)) return "exchanges must be an object";
+  for (const [id, creds] of Object.entries(x)) {
+    if (!SUPPORTED_EXCHANGES.some((e) => e.id === id)) return "that exchange is not supported";
+    for (const v of Object.values(creds ?? {})) if (typeof v === "string" && v.length > 5000) return "that key is too long";
+  }
+  return null;
+}
 
 function maskSettings(s) {
   if (!s) return {};

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Compass, Flame, Search, TrendingUp, X } from "lucide-react";
 import { api, type Token, type WatchlistItem } from "../lib/api";
 import { TokenCard } from "../components/TokenCard";
+import { PageHead } from "../components/Section";
 import { Empty, SkeletonRows } from "../components/ui";
 
 export default function Markets() {
@@ -73,13 +74,7 @@ export default function Markets() {
 
   return (
     <div className="animate-fade-up space-y-6">
-      <header>
-        <p className="eyebrow">Find coins</p>
-        <h1 className="page-title">Markets</h1>
-        <p className="muted-caption mt-1">
-          Search for any coin. Tap the star and Beast starts watching it for you.
-        </p>
-      </header>
+      <PageHead id="coins" title="Find coins" intro="Tap the star and Beast starts watching that coin for you." />
 
       {/* Search */}
       <div className="relative">

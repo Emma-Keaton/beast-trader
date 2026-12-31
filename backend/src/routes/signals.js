@@ -2,7 +2,7 @@ import { Router } from "express";
 import { ah } from "./index.js";
 import { rateLimit } from "../core/ratelimit.js";
 import { deleteRow, getSettings, findRows, insertNew, updateWhere } from "../store.js";
-import { recentMovements } from "../services/marketflow.js";
+import { recentMovements, sourceHealth } from "../services/marketflow.js";
 import { newSource } from "../services/telegram.js";
 import { executeSignal, ingest, prefsOf, savePrefs } from "../services/signals/pipeline.js";
 import { resolveSource } from "../services/signals/sources.js";
@@ -66,8 +66,10 @@ signalsRouter.post("/ai-signals/:id/execute", perDevice(20), ah(async (req, res)
   res.status(r.order || r.proposal ? 200 : 409).json(r.order || r.proposal ? r : { ...r, error: r.reason });
 }));
 
+signalsRouter.get("/market-sources", ah(async (_req, res) => res.json(await sourceHealth())));
+
 signalsRouter.get("/money-movements", ah(async (req, res) => {
-  const kind = ["cex_trade", "cex_spike", "dex_spike", "whale_transfer"].includes(req.query.kind) ? req.query.kind : undefined;
+  const kind = ["cex_trade", "cex_spike", "dex_spike", "whale_transfer", "open_bets"].includes(req.query.kind) ? req.query.kind : undefined;
   const symbol = /^[A-Za-z0-9]{1,15}$/.test(req.query.symbol ?? "") ? String(req.query.symbol).toUpperCase() : undefined;
   res.json(await recentMovements({ kind, symbol }));
 }));

@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useState } from "react";
+import { Component, StrictMode, useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import App from "./App";
@@ -40,13 +40,35 @@ function Splash() {
   );
 }
 
+/** If a page breaks, say so and offer a way back. Without this the whole screen goes blank. */
+class CrashScreen extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <main className="grid min-h-dvh place-items-center p-6 text-center">
+        <div className="max-w-sm">
+          <h1 className="font-display text-xl font-bold">This page stopped working</h1>
+          <p className="muted-caption mt-2">Your trades and money are not affected. They are looked after on our server, not on this screen.</p>
+          <button type="button" className="btn-primary mt-5" onClick={() => location.assign("/")}>Reload the app</button>
+        </div>
+      </main>
+    );
+  }
+}
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <BrowserRouter>
-      <CurrencyProvider>
-        <Splash />
-        <App />
-      </CurrencyProvider>
-    </BrowserRouter>
+    <CrashScreen>
+      <BrowserRouter>
+        <CurrencyProvider>
+          <Splash />
+          <App />
+        </CurrencyProvider>
+      </BrowserRouter>
+    </CrashScreen>
   </StrictMode>,
 );

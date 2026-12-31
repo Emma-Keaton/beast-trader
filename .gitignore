@@ -51,3 +51,9 @@ backend/.shards/
 
 # Plain-text credentials. Never commit.
 *secrets*.txt
+
+# Local backup from removing the old duplicate apps
+/old-apps-backup/
+
+# Model results from this computer. The live app starts its own record.
+backend/data/scoreboard.json
