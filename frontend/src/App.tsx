@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Tour, Welcome } from "./components/Onboarding";
+import { TelegramGate } from "./components/TelegramGate";
 import { Layout } from "./components/Layout";
 import { ToastProvider } from "./components/Toast";
 import { LogoSync } from "./components/ui";
@@ -41,6 +42,7 @@ export default function App() {
   }, [pathname]);
 
   return (
+    <TelegramGate>
     <ToastProvider>
       <AppStateProvider>
         <LogoSync />
@@ -75,5 +77,6 @@ export default function App() {
         <Tour />
       </AppStateProvider>
     </ToastProvider>
+    </TelegramGate>
   );
 }

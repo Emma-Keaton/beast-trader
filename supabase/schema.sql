@@ -553,6 +553,8 @@ alter table kronos_calls    enable row level security;
 alter table watchlist add column if not exists address text;
 alter table watchlist add column if not exists pair_address text;
 alter table watchlist add column if not exists dex text;
+-- The user picked this coin for the AI to trade, rather than only following it.
+alter table watchlist add column if not exists trade boolean not null default false;
 
 alter table orders add column if not exists amount numeric;
 alter table orders add column if not exists exchange_id text;

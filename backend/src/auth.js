@@ -3,11 +3,11 @@ import jwt from "jsonwebtoken";
 import { config } from "./config.js";
 
 /**
- * Two ways to get a session, one identity field (`deviceId`).
+ * People sign in by opening the app from the Telegram bot: Telegram signs
+ * `initData`, and the identity (`deviceId`) becomes `tg:<user id>`.
  *
- *  - Browser: a random device id generated on first visit. It is unguessable,
- *    so holding it is the credential; it is exchanged once for a signed token.
- *  - Telegram: `initData` signed by Telegram. The id becomes `tg:<user id>`.
+ * On a developer's computer a random device id works too, so the app can be
+ * run without a bot. The live server refuses those, old sessions included.
  *
  * Telegram ids are public and guessable, so a `tg:` identity is only ever issued
  * after the signature verifies. Accepting one from a header would let anyone
@@ -17,9 +17,11 @@ import { config } from "./config.js";
 const DEVICE_ID = /^[A-Za-z0-9_-]{16,64}$/;
 const INIT_DATA_MAX_AGE_S = 24 * 3600;
 
+export const TELEGRAM_ONLY = "Open Beast Trader from its Telegram bot to sign in.";
+
 export const telegramIdentity = (userId) => `tg:${userId}`;
 
-/** A browser device id we are willing to issue a session for. */
+/** A device id we are willing to issue a development session for. */
 export function isDeviceId(id) {
   return typeof id === "string" && DEVICE_ID.test(id) && !/^\d+$/.test(id);
 }
@@ -71,10 +73,11 @@ export function requireDevice(req, res, next) {
   if (auth?.startsWith("Bearer ")) {
     try {
       req.deviceId = verifyToken(auth.slice(7)).sub;
-      return next();
     } catch {
       return res.status(401).json({ error: "invalid token" });
     }
+    if (config.production && !String(req.deviceId).startsWith("tg:")) return res.status(401).json({ error: TELEGRAM_ONLY });
+    return next();
   }
   // The bare header is a local-development convenience only.
   const deviceId = req.header("X-Device-ID");

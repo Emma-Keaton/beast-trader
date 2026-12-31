@@ -128,7 +128,10 @@ An imported model has to win the same trial.
   60 practice trades. On-chain coins have no complete archive: their history is made from the
   readings the app stores, and starts the day the app goes live.
 
-The app still buys only the 18 coins in `LAB_SYMBOLS`. The others are for learning.
+The app buys the 18 coins in `LAB_SYMBOLS` for everyone, plus the coins each user picked under
+Discover (top performers over 24 hours or 7 days, or a search). A picked coin is bought only when a
+strategy sees a good moment, only for the people who picked it, and only if enough of it is traded.
+Users can also limit Beast to their own picks.
 
 ### What is kept
 
@@ -183,7 +186,8 @@ the browser. The database's `service_role` key passes every row rule, so it stay
 
 ## Signing in
 
-Telegram signs people in. Outside Telegram a browser gets its own practice account.
+People sign in by pressing Start in the bot and opening the app from there. Telegram tells the
+server who they are. In an ordinary browser the app only shows a link to the bot.
 
 ## Design
 

@@ -770,6 +770,7 @@ test("every route in the API contract is registered", () => {
     // market data
     ["get", "/markets/trending"],
     ["get", "/markets/movers"],
+    ["get", "/markets/performers"],
     ["get", "/markets/search"],
     ["get", "/markets/quote"],
     ["get", "/markets/quote/cmc"],
@@ -837,6 +838,8 @@ test("promise-returning data helpers are awaited before they reach res.json", ()
   const promiseReturning = [
     "trendingCrypto",
     "allMovers",
+    "performers",
+    "pickProblem",
     "cmcQuotes",
     "fxRates",
     "searchTokens",

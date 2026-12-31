@@ -13,14 +13,14 @@ export const FEATURES = [
   },
   {
     id: "coins", path: "/discover", title: "Find coins",
-    what: "Search for any coin, or see which ones are popular and moving fast today.",
-    how: "Prices come from big exchanges and from the on-chain markets where new coins start.",
-    use: "Tap the star on a coin to follow it. A coin that is rising fast can fall just as fast.",
+    what: "See which coins rose the most in the last 24 hours or 7 days, or search for any coin.",
+    how: "Tap Let Beast trade it, and the AI adds that coin to the ones it looks at. It does not buy straight away: it waits until one of its strategies sees a good moment.",
+    use: "Pick a few coins, or none: Beast also has its own list. A coin that is rising fast can fall just as fast.",
   },
   {
-    id: "following", path: "/discover/following", title: "Coins you follow",
+    id: "following", path: "/discover/following", title: "Your coins",
     what: "Your own list, with what Beast thinks of each coin: buy, sell or wait, and why.",
-    how: "Beast checks them every few minutes, even when the app is closed.",
+    how: "The switch on each coin decides whether the AI may trade it. You can also tell Beast to trade only the coins you picked.",
     use: "Read the reason, then tap Trade this if you agree. Waiting is a normal answer, and often the right one.",
   },
   {

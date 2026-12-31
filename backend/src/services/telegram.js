@@ -154,7 +154,7 @@ const COMMANDS = {
   async start({ deviceId }) {
     // Alerts go to people with a settings row, so the first /start creates one.
     if (!(await getSettings(deviceId))) await putSettings(deviceId, {});
-    return { text: HELP, ...openApp() };
+    return { text: `You are signed in. Tap the button to open the app.\n\n${HELP}`, ...openApp() };
   },
   help: async () => ({ text: HELP, ...openApp() }),
 

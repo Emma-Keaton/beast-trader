@@ -1,24 +1,47 @@
-import { api, type Token } from "../lib/api";
+import { useState } from "react";
+import { Check, Plus } from "lucide-react";
+import { api, type Period, type Token } from "../lib/api";
 import { useCurrency } from "../lib/CurrencyContext";
 import { useToast } from "./Toast";
-import { Card, ChainBadge, CoinLogo, DeltaPill, StarButton } from "./ui";
+import { Card, ChainBadge, CoinLogo, DeltaPill, StarButton, cx } from "./ui";
 
 // Card hover lives in css; kept here to avoid duplicate class strings
 export function TokenCard({
   token,
   starred,
   onStar,
+  picked,
+  onPick,
+  period = "24h",
 }: {
   token: Token;
   starred: boolean;
   onStar: (t: Token, starred: boolean) => void;
+  /** The AI may trade this coin. */
+  picked: boolean;
+  onPick: (t: Token, picked: boolean) => void;
+  period?: Period;
 }) {
+  const [busy, setBusy] = useState(false);
   const toast = useToast();
   const { fmt, fmtCompact } = useCurrency();
 
+  async function pick() {
+    setBusy(true);
+    try {
+      await api.pick(token, !picked);
+      toast(picked ? "info" : "success", picked ? `Beast won't pick ${token.symbol} for you any more` : `Beast may now trade ${token.symbol}. It buys when a strategy sees a good moment.`);
+      onPick(token, !picked);
+    } catch (e) {
+      toast("error", (e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <Card className="p-4">
-      <div>
+    <Card className="flex flex-col p-4">
+      <div className="flex-1">
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <CoinLogo symbol={token.symbol} chain={token.chain} icon={token.icon} />
@@ -35,17 +58,7 @@ export function TokenCard({
                   await api.unstar(token.symbol, token.chain ?? undefined);
                   toast("info", `Stopped following ${token.symbol}`);
                 } else {
-                  await api.star({
-                    symbol: token.symbol,
-                    name: token.name,
-                    // The contract address is what makes a DEX token
-                    // unambiguous, and what the price cross-check needs.
-                    address: token.address,
-                    chain: token.chain ?? undefined,
-                    source: token.source,
-                    dex: token.dex,
-                    pair_address: token.pair_address,
-                  });
+                  await api.star(token);
                   toast("success", `Beast is now watching ${token.symbol}`);
                 }
                 onStar(token, !starred);
@@ -59,7 +72,7 @@ export function TokenCard({
           {fmt(token.price_usd)}
         </p>
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          <DeltaPill value={token.change_24h} />
+          <DeltaPill value={period === "7d" ? token.change_7d : token.change_24h} />
           <ChainBadge chain={token.chain} source={token.source} />
           {token.liquidity_usd != null && (
             <span className="chip bg-slate-500/10 text-slate-500 dark:text-slate-400">
@@ -68,6 +81,15 @@ export function TokenCard({
           )}
         </div>
       </div>
+      <button
+        type="button"
+        aria-pressed={picked}
+        disabled={busy}
+        onClick={() => void pick()}
+        className={cx("mt-3 inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-full px-2 text-xs font-semibold transition active:scale-[0.98] disabled:opacity-50", picked ? "bg-green-600/15 text-green-700 dark:text-green-300" : "bg-brand-500/10 text-brand-700 hover:bg-brand-500/20 dark:text-brand-300")}
+      >
+        {picked ? <><Check size={14} /> Beast may trade it</> : <><Plus size={14} /> Let Beast trade it</>}
+      </button>
     </Card>
   );
 }

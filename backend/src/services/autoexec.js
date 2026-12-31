@@ -17,6 +17,7 @@ import { STRATEGIES } from "../ml/lab/strategies.js";
 import { riskProfile } from "../ml/riskprofile.js";
 import { sizeFor } from "./evidence.js";
 import { followed, freshPicks } from "./lab.js";
+import { choiceOf } from "./performers.js";
 import { checkPrerequisites, liveReadiness } from "./gate.js";
 import { planOrder, executeOrder } from "./executor.js";
 import { alertOrder, alertProposal } from "./tradealerts.js";
@@ -153,7 +154,9 @@ export async function runAutoExecutor(deviceId, { picks } = {}) {
   const settings = (await getSettings(deviceId).catch(() => null)) ?? {};
   if (settings.autopilot === false) return { ran: false, reason: "autopilot is switched off", traded: 0 };
   const allowed = new Set((await followed(settings)).map((s) => s.id));
-  const mine = (picks ?? (await freshPicks())).filter((p) => allowed.has(p.strategy));
+  const choice = await choiceOf(deviceId, settings);
+  if (choice.onlyMine && !choice.size) return { ran: false, reason: "you chose to trade only your own coins, and have not picked any", traded: 0 };
+  const mine = (picks ?? (await freshPicks())).filter((p) => allowed.has(p.strategy) && choice.wants(p));
   const decisions = [];
   for (const pick of mine) {
     let d;

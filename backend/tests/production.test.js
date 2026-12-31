@@ -2,7 +2,7 @@ import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { config } from "../src/config.js";
-import { verifyInitData } from "../src/auth.js";
+import { issueToken, verifyInitData } from "../src/auth.js";
 import { createApp } from "../src/app.js";
 import { placeOrder, tradingPair } from "../src/services/exchange.js";
 import { executeOrder, liveRisk } from "../src/services/executor.js";
@@ -126,6 +126,12 @@ test("nobody can claim a Telegram identity by naming it", async () => {
   config.production = true;
   try {
     assert.equal((await call("/api/settings", { headers: { "X-Device-ID": id() } })).status, 401, "bare header in production");
+    // Telegram is the only way in, for sessions opened before that rule as well.
+    assert.equal((await call("/api/auth/session", { method: "POST", headers: { "X-Device-ID": id() }, body: {} })).status, 403);
+    assert.equal((await call("/api/settings", { headers: { Authorization: `Bearer ${issueToken(id())}` } })).status, 401);
+    const r = await call("/api/auth/telegram", { method: "POST", body: { initData: initData({ id: 42 }) } });
+    assert.equal(r.status, 200);
+    assert.equal((await call("/api/settings", { headers: { Authorization: `Bearer ${(await r.json()).token}` } })).status, 200);
   } finally {
     config.production = false;
   }

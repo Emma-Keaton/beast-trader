@@ -1,7 +1,7 @@
 import { Router } from "express";
-import { isDeviceId, issueToken, telegramIdentity, verifyInitData } from "../auth.js";
+import { TELEGRAM_ONLY, isDeviceId, issueToken, telegramIdentity, verifyInitData } from "../auth.js";
 import { config, productionProblems, usingSupabase } from "../config.js";
-import { deleteRow, editSettings, encryptSecret, findRows, getProgress, getSettings, insertRow, listCollection, setProgress, updateRow, verifySupabase } from "../store.js";
+import { deleteRow, editSettings, encryptSecret, findRows, getProgress, getSettings, insertRow, listCollection, setProgress, updateRow, updateWhere, verifySupabase } from "../store.js";
 import { setTradingMode } from "../services/gate.js";
 import { SUPPORTED_EXCHANGES } from "../services/exchange.js";
 import { PROPOSAL_STATUS, confirmProposal, isLive } from "../services/assisted.js";
@@ -43,6 +43,7 @@ import { closePosition } from "../services/onchain/trade.js";
 import { syncSafety } from "../services/safety.js";
 import { costOf } from "../ml/lab/record.js";
 import { practiceRecord } from "../services/practice.js";
+import { MAX_PICKS, WINDOWS, performers, pickProblem, searchListed } from "../services/performers.js";
 import { STRATEGY_IDS } from "../ml/lab/strategies.js";
 
 /**
@@ -120,13 +121,14 @@ publicRouter.get("/model", (_req, res) => {
 });
 
 /**
- * Exchange the device id for a 30-day JWT.
+ * Development only: exchange a device id for a 30-day JWT. Real users sign in through Telegram.
  *
  * The client sends its own id back, but the id also arrives as `X-Device-ID`.
  * Preferring the header over the body closes the easy forgery: a script can
  * claim any body it likes, and the header is what every later request will send.
  */
 publicRouter.post("/auth/session", (req, res) => {
+  if (config.production) return res.status(403).json({ error: TELEGRAM_ONLY });
   const deviceId = req.get("X-Device-ID") || req.body?.deviceId;
   if (!isDeviceId(deviceId)) {
     return res.status(400).json({ error: "a valid device id is required" });
@@ -175,10 +177,19 @@ publicRouter.get("/markets/movers", market(async (req, res) => {
   res.json((await allMovers(limit)) ?? []);
 }));
 
+/** Top performers over 24 hours or 7 days, limited to coins the AI can trade. */
+publicRouter.get("/markets/performers", market(async (req, res) => {
+  const window = String(req.query.window ?? "24h");
+  if (!WINDOWS.includes(window)) return res.status(400).json({ error: `window must be one of: ${WINDOWS.join(", ")}` });
+  res.json(await performers(window));
+}));
+
 publicRouter.get("/markets/search", market(async (req, res) => {
   const q = String(req.query.q ?? "").trim();
   if (!q) return res.json([]);
-  res.json((await searchTokens(q)) ?? []);
+  const listed = await searchListed(q).catch(() => []);
+  const onchain = await searchTokens(q);
+  res.json([...listed, ...(onchain ?? [])]);
 }));
 
 /** Best available pair for a symbol, optionally pinned to one chain. */
@@ -250,14 +261,27 @@ deviceRouter.get("/watchlist", ah(async (req, res) => {
 }));
 
 deviceRouter.post("/watchlist", ah(async (req, res) => {
-  const { symbol, name, token_id, chain, source, address, pair_address, dex } = req.body || {};
+  const { symbol, name, token_id, chain, source, address, pair_address, dex, trade } = req.body || {};
+  if (trade !== undefined && typeof trade !== "boolean") return res.status(400).json({ error: "trade must be true or false" });
   if (!symbol) return res.status(400).json({ error: "symbol required" });
   // The same ticker can exist on several chains, so identity is chain + symbol
   // rather than symbol alone.
   const sym = String(symbol).toUpperCase();
   const chainId = chain || null;
   const existing = await listCollection("watchlist", req.deviceId, "created_at.asc");
-  if (existing.some((w) => w.symbol === sym && (w.chain ?? null) === chainId)) {
+  const known = existing.find((w) => w.symbol === sym && (w.chain ?? null) === chainId);
+  if (trade) {
+    if (known && (known.address ?? null) !== (address || null)) return res.status(409).json({ error: `You already follow a different ${sym} on that chain. Stop following it first.` });
+    if (existing.filter((w) => w.trade && w !== known).length >= MAX_PICKS) return res.status(400).json({ error: `You can pick up to ${MAX_PICKS} coins. Remove one first.` });
+    const problem = await pickProblem({ symbol: sym, chain: chainId, address: address || null });
+    if (problem) return res.status(400).json({ error: problem });
+  }
+  // `trade` says whether the AI may trade a coin already in the list.
+  if (known && trade !== undefined) {
+    const [row] = await updateWhere("watchlist", { id: known.id, device_id: req.deviceId }, { trade });
+    return row ? res.json(row) : res.status(404).json({ error: "That coin is no longer in your list." });
+  }
+  if (known) {
     return res.status(409).json({ error: "That coin is already in your list." });
   }
   const row = await insertRow("watchlist", {
@@ -272,6 +296,7 @@ deviceRouter.post("/watchlist", ah(async (req, res) => {
     token_id: token_id || null,
     chain: chainId,
     source: source || "dexscreener",
+    trade: trade === true,
   });
   runOnce(req.deviceId).catch(() => {}); // immediate first tick
   res.status(201).json(row);
@@ -398,7 +423,7 @@ deviceRouter.post("/autoexec/run", rateLimit({ max: 5, key: (req) => req.deviceI
 deviceRouter.get("/strategies", ah(async (req, res) => {
   const [lab, practice, settings] = await Promise.all([labReport(), practiceRecord(req.deviceId), getSettings(req.deviceId)]);
   const off = Array.isArray(settings?.strategies_off) ? settings.strategies_off : [];
-  res.json({ ...lab, strategies: lab.strategies.map((s) => ({ ...s, on: !off.includes(s.id) })), practice, autopilot: settings?.autopilot !== false });
+  res.json({ ...lab, strategies: lab.strategies.map((s) => ({ ...s, on: !off.includes(s.id) })), practice, autopilot: settings?.autopilot !== false, only_my_coins: settings?.only_my_coins === true });
 }));
 
 /** Turn one strategy on or off for this user. */
@@ -704,6 +729,7 @@ deviceRouter.post("/trading-mode", ah(async (req, res) => {
 const between = (lo, hi) => [(v) => typeof v === "number" && v >= lo && v <= hi, `must be a number from ${lo} to ${hi}`];
 const SETTING_RULES = {
   autopilot: [(v) => typeof v === "boolean", "must be true or false"],
+  only_my_coins: [(v) => typeof v === "boolean", "must be true or false"],
   poll_interval_ms: between(10_000, 86_400_000),
   max_order_usd: between(1, config.maxOrderUsd),
   auto_trade_min_confidence: between(0, 1),

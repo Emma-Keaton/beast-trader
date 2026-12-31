@@ -1,4 +1,4 @@
-/** Persistent device identity (no signup). Technique adapted from jasper-trades deviceFingerprint. */
+/** An identity for running the app in a plain browser during development. Real users sign in through Telegram. */
 const DEVICE_KEY = "beast_device_id";
 
 export function getOrCreateDeviceId(): string {
@@ -12,8 +12,4 @@ export function getOrCreateDeviceId(): string {
     localStorage.setItem(DEVICE_KEY, id);
   }
   return id;
-}
-
-export function resetDeviceId(): void {
-  localStorage.removeItem(DEVICE_KEY);
 }

@@ -1,19 +1,15 @@
-import { useState } from "react";
 import { Link } from "react-router-dom";
-import { resetDeviceId } from "../../lib/device";
-import { inTelegram } from "../../lib/api";
 import { FEATURES } from "../../lib/features";
 import { useAppState } from "../../lib/state";
 import { TOPICS, type Topic } from "../../components/Guide";
 import { FeatureText, PageHead } from "../../components/Section";
-import { Card, ConfirmModal } from "../../components/ui";
+import { Card } from "../../components/ui";
 
 const summary = "flex min-h-12 cursor-pointer items-center px-4 text-sm font-semibold";
 const body = "space-y-3 px-4 pb-4 text-sm leading-relaxed text-slate-600 dark:text-slate-300";
 
 export default function HelpPage() {
   const { setTouring } = useAppState();
-  const [resetting, setResetting] = useState(false);
   return (
     <div className="animate-fade-up max-w-3xl space-y-6">
       <PageHead back={{ to: "/account", label: "Account" }} title="Help" />
@@ -46,16 +42,6 @@ export default function HelpPage() {
           ))}
         </Card>
       </section>
-      {!inTelegram && <button type="button" className="min-h-10 text-sm text-slate-500 underline dark:text-slate-400" onClick={() => setResetting(true)}>Start over as a new user in this browser</button>}
-      <ConfirmModal
-        open={resetting}
-        title="Start over in this browser?"
-        body={<p>You lose access to your coins list, practice results, connected exchanges and settings here. There is no way to get back in. If you have open trades with real money, close them first.</p>}
-        confirmLabel="Start over"
-        destructive
-        onCancel={() => setResetting(false)}
-        onConfirm={() => { resetDeviceId(); localStorage.removeItem("beast_jwt"); location.assign("/"); }}
-      />
     </div>
   );
 }

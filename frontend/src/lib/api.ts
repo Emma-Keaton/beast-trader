@@ -26,6 +26,12 @@ function token(): string | null {
 }
 
 let pendingSession: Promise<string | null> | null = null;
+let refused = false;
+
+/** Sign in now. "refused" means Telegram's launch data is too old or not genuine. */
+export async function signIn(): Promise<"ok" | "refused" | "offline"> {
+  return (await ensureSession()) ? "ok" : refused ? "refused" : "offline";
+}
 
 /** Get a 30-day session token (the backend owns the secret). Concurrent callers share one request. */
 function ensureSession(): Promise<string | null> {
@@ -44,6 +50,7 @@ async function openSession(): Promise<string | null> {
       headers: { "Content-Type": "application/json", ...(telegramLaunch ? {} : { "X-Device-ID": getOrCreateDeviceId() }) },
       body: JSON.stringify(telegramLaunch ? { initData: telegramLaunch } : { deviceId: getOrCreateDeviceId() }),
     });
+    refused = res.status === 401 || res.status === 403;
     if (!res.ok) return null;
     const j = await res.json();
     tokenStore.setItem(TOKEN_KEY, j.token);
@@ -270,8 +277,20 @@ export interface StrategyReport {
   /** What practice has taught the AI about each market source. Above 1 counts for more. */
   sources?: { weights: Record<string, number>; cases: Record<string, number>; ignore: Record<string, boolean> };
   autopilot: boolean;
+  only_my_coins: boolean;
   /** This user's own practice trades, chosen by the AI. */
   practice: Results & { proven: boolean; missing: string[]; profit_usd: number; days: number; open: number; needed: { minTrades: number; minDays: number } };
+}
+
+/** What identifies a coin. The contract address is what makes an on-chain one unambiguous. */
+const coinOf = ({ symbol, name, address, chain, source, dex, pair_address }: Partial<Token> & { symbol: string }) => ({ symbol, name, address, chain, source, dex, pair_address });
+
+export type Period = "24h" | "7d";
+/** The biggest risers the AI is able to trade. */
+export interface Performers {
+  window: Period;
+  exchange: Token[];
+  onchain: Token[];
 }
 
 export const api = {
@@ -283,13 +302,16 @@ export const api = {
   closeTrade: (id: string) => request<Order>(`/api/trades/${encodeURIComponent(id)}/close`, { method: "POST" }),
   disconnectExchange: (id: string) => request<{ settings: DeviceSettings; open_positions: number }>(`/api/exchanges/${encodeURIComponent(id)}`, { method: "DELETE" }),
   trending: () => request<Token[]>("/api/markets/trending"),
-  movers: () => request<Token[]>("/api/markets/movers?limit=12"),
+  performers: (window: Period) => request<Performers>(`/api/markets/performers?window=${window}`),
   chains: () => request<ChainVolume[]>("/api/markets/chains"),
   fx: () => request<FxRates>("/api/fx"),
   search: (q: string) => request<Token[]>(`/api/markets/search?q=${encodeURIComponent(q)}`),
   watchlist: () => request<WatchlistItem[]>("/api/watchlist"),
   star: (t: Partial<Token> & { symbol: string }) =>
-    request("/api/watchlist", { method: "POST", body: JSON.stringify(t) }),
+    request("/api/watchlist", { method: "POST", body: JSON.stringify(coinOf(t)) }),
+  /** Let the AI trade a coin, or stop it. Follows the coin too. */
+  pick: (t: Partial<Token> & { symbol: string }, trade: boolean) =>
+    request<WatchlistItem>("/api/watchlist", { method: "POST", body: JSON.stringify({ ...coinOf(t), trade }) }),
   unstar: (symbol: string, chain?: string) =>
     request(`/api/watchlist/${encodeURIComponent(symbol)}${chain ? `?chain=${encodeURIComponent(chain)}` : ""}`, { method: "DELETE" }),
   refresh: () => request("/api/watchlist/refresh", { method: "POST" }),
@@ -405,6 +427,9 @@ export interface Token {
   price_usd?: number | null;
   change_24h?: number | null;
   change_1h?: number | null;
+  change_7d?: number | null;
+  /** One of the coins the AI trades without being asked. */
+  by_default?: boolean;
   chain?: string | null;
   dex?: string;
   pair_address?: string;
@@ -449,6 +474,8 @@ export interface ModelInfo {
 
 export interface WatchlistItem extends Token {
   token_id?: string | null;
+  /** The AI may trade this coin for the user. */
+  trade?: boolean;
   created_at?: string;
 }
 
@@ -564,6 +591,7 @@ export interface FxRates {
 
 export interface DeviceSettings {
   autopilot?: boolean;
+  only_my_coins?: boolean;
   trading_mode?: "paper" | "live";
   max_order_usd?: number;
   auto_trade_min_confidence?: number;

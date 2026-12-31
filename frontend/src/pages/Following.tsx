@@ -5,14 +5,14 @@ import { api, type SignalLog, type WatchlistItem } from "../lib/api";
 import { useCurrency } from "../lib/CurrencyContext";
 import { tradeFailed } from "../lib/format";
 import { useAppState } from "../lib/state";
-import { PageHead, Tabs } from "../components/Section";
+import { PageHead, Switch, Tabs } from "../components/Section";
 import { useToast } from "../components/Toast";
 import { Card, ChainBadge, ConfirmModal, DeltaPill, Empty, SignalChip, SkeletonRows } from "../components/ui";
 
 export function DiscoverLayout() {
   return (
     <div className="space-y-5">
-      <div className="max-w-3xl"><Tabs label="Discover" tabs={[{ to: "/discover", label: "Find coins" }, { to: "/discover/following", label: "Following" }, { to: "/discover/moves", label: "Big money" }]} /></div>
+      <div className="max-w-3xl"><Tabs label="Discover" tabs={[{ to: "/discover", label: "Find coins" }, { to: "/discover/following", label: "Your coins" }, { to: "/discover/moves", label: "Big money" }]} /></div>
       <Outlet />
     </div>
   );
@@ -27,6 +27,7 @@ export default function Following() {
   const { mode } = useAppState();
   const [items, setItems] = useState<WatchlistItem[] | null>(null);
   const [notes, setNotes] = useState<Record<string, SignalLog>>({});
+  const [onlyMine, setOnlyMine] = useState<boolean | null>(null);
   const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState("");
@@ -35,7 +36,7 @@ export default function Following() {
 
   const load = useCallback(async () => {
     try {
-      const [w, logs] = await Promise.all([api.watchlist(), api.signals()]);
+      const [w, logs] = await Promise.all([api.watchlist(), api.signals(), api.settings().then((s) => setOnlyMine(s.only_my_coins === true))]);
       const latest: Record<string, SignalLog> = {};
       for (const s of logs) latest[s.token] ??= s; // newest first
       setItems(w);
@@ -66,6 +67,31 @@ export default function Following() {
     }
   }
 
+  async function choose(it: WatchlistItem, on: boolean) {
+    const key = `${it.chain ?? ""}:${it.symbol}`;
+    setBusy(key);
+    try {
+      await api.pick(it, on);
+      setItems((xs) => xs?.map((x) => (x === it ? { ...x, trade: on } : x)) ?? null);
+    } catch (e) {
+      toast("error", (e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function restrict(on: boolean) {
+    setBusy("only");
+    try {
+      await api.saveSettings({ only_my_coins: on });
+      setOnlyMine(on);
+    } catch (e) {
+      toast("error", (e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function remove(it: WatchlistItem) {
     try {
       await api.unstar(it.symbol, it.chain ?? undefined);
@@ -91,21 +117,32 @@ export default function Following() {
     }
   }
 
+  const picked = items?.filter((x) => x.trade).length ?? 0;
   return (
     <div className="animate-fade-up max-w-3xl space-y-4">
       <PageHead
         id="following"
-        title="Following"
-        intro="What Beast thinks of each coin right now."
+        title="Your coins"
+        intro="What Beast thinks of each one, and which ones it may trade."
         action={items?.length ? <button type="button" className="btn-secondary shrink-0 !px-4" disabled={refreshing} onClick={() => void checkNow()}><RefreshCw size={16} className={refreshing ? "animate-spin" : ""} /> Check now</button> : undefined}
       />
       {failed && <p role="alert" className="rounded-control bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">We can't reach the server right now. This page keeps trying by itself.</p>}
       {!items ? (failed ? null : <SkeletonRows n={2} h="h-20" />) : items.length === 0 ? (
         <div className="space-y-4 text-center">
-          <Empty title="You're not following any coins yet" hint="Beast still trades for you without this. Following a coin adds it to this list, with the AI's opinion." />
+          <Empty title="You haven't added any coins yet" hint="Beast already trades its own list of large coins for you. Add others here if you want them traded too." />
           <Link to="/discover" className="btn-primary">Find coins</Link>
         </div>
       ) : (
+        <>
+        <Card className="px-5 py-3">
+          <Switch
+            title="Trade only the coins I picked"
+            hint={!onlyMine ? "Off. Beast also trades its own list of large coins." : picked ? `On. Beast looks at ${picked === 1 ? "1 coin" : `${picked} coins`} and leaves everything else alone.` : "On, but no coin below is switched on, so Beast buys nothing."}
+            checked={onlyMine === true}
+            disabled={onlyMine === null || busy === "only" || (!onlyMine && !picked)}
+            onChange={(on) => void restrict(on)}
+          />
+        </Card>
         <ul className="space-y-3">
           {items.map((it) => {
             const log = notes[it.symbol];
@@ -124,7 +161,10 @@ export default function Following() {
                     </div>
                   </div>
                   {note && <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">{note.prediction?.reason ?? note.prediction?.rationale ?? note.summary}</p>}
-                  <div className="mt-3 flex items-center justify-between gap-2">
+                  <div className="mt-3 border-t border-slate-200 pt-2 dark:border-slate-800">
+                    <Switch title="Let Beast trade it" hint={it.trade ? "Beast buys when a strategy sees a good moment." : "Beast only watches it."} checked={Boolean(it.trade)} disabled={busy === `${it.chain ?? ""}:${it.symbol}`} onChange={(on) => void choose(it, on)} />
+                  </div>
+                  <div className="mt-2 flex items-center justify-between gap-2">
                     {log && log.signal !== "HOLD" ? (
                       <button type="button" className="btn-primary !px-4" disabled={busy === log.id} onClick={() => (mode === "live" ? setAsk(log) : void trade(log))}>{mode === "live" ? "Trade this" : "Practice this trade"}</button>
                     ) : <span />}
@@ -135,6 +175,7 @@ export default function Following() {
             );
           })}
         </ul>
+        </>
       )}
       <ConfirmModal
         open={Boolean(ask)}

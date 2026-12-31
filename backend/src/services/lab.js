@@ -13,12 +13,13 @@ import { predictProbability } from "../ml/logistic.js";
 import { runOnnx, toOnnx } from "../ml/onnx.js";
 import { build } from "../ml/lab/build.js";
 import { costOf, judge } from "../ml/lab/record.js";
-import { BAR_MS, FEATURES, STRATEGIES, STRATEGY_IDS, featuresAt, levels, series, wants } from "../ml/lab/strategies.js";
+import { BAR_MS, FEATURES, STRATEGIES, STRATEGY_IDS, WARMUP, featuresAt, levels, series, wants } from "../ml/lab/strategies.js";
 import { profileFor } from "../ml/chains.js";
 import { TtlCache } from "../core/cache.js";
 import { findRows, insertNew, insertRow, loadState, saveState, updateWhere } from "../store.js";
 import { UNIVERSE, listedCoins, market, moodHistory } from "./bars.js";
 import { pairByAddress } from "./data.js";
+import { pickedCoins } from "./performers.js";
 import { gather, priceIsOff, readEvidence } from "./evidence.js";
 import { sourceRecord, updateSourceRecord } from "./sourceRecord.js";
 import { refusedTips } from "./signals/hindsight.js";
@@ -211,13 +212,13 @@ async function open(v, pick) {
   return (await insertNew("lab_trades", [t], ["version_id", "symbol", "chain", "bar_at"]))[0] ?? null;
 }
 
-/** Exchange coins: once per closed four-hour bar. */
-async function scanListed(versions, evidence, { bars, now }) {
+/** Exchange coins, the standard list and the ones users picked: once per closed four-hour bar. */
+async function scanListed(versions, evidence, { bars, now, picked }) {
   const lastClose = Math.floor(now / BAR_MS) * BAR_MS;
   if (now - lastClose > ENTRY_WINDOW_MS) return [];
   const done = await loadState("lab_scan");
   if (done?.bar === lastClose && !bars) return [];
-  const data = bars ?? (await market(UNIVERSE, 260, { gapMs: 100 }));
+  const data = bars ?? (await market([...UNIVERSE, ...picked.listed], 260, { gapMs: 100 }));
   if (!data.BTC) throw new Error("no Bitcoin prices, so the market cannot be judged");
   const btc = series(data.BTC);
   const holding = new Set((await findRows("lab_trades", { status: "open" }, { limit: 1000 })).filter((t) => !t.skipped_reason).map((t) => `${t.version_id}:${t.symbol}`));
@@ -225,6 +226,8 @@ async function scanListed(versions, evidence, { bars, now }) {
   for (const [symbol, list] of Object.entries(data)) {
     const c = series(list);
     const i = c.n - 1;
+    if (i < WARMUP) continue; // too new to judge
+    const extra = !UNIVERSE.includes(symbol);
     const price = evidence.listed[symbol]?.price;
     // Only the bar that just closed counts, and only if the price is still near it.
     if (c.t[i] + BAR_MS !== lastClose || !(price > 0) || Math.abs(price - c.close[i]) > 0.5 * c.atr[i]) continue;
@@ -240,7 +243,7 @@ async function scanListed(versions, evidence, { bars, now }) {
       const unlikely = p !== null && p < Number(v.threshold);
       const { stop, target } = levels(v.strategy, v.params, price, c.atr[i]);
       opened.push(await open(v, {
-        symbol, entry_price: price, stop_loss: stop, take_profit: target, probability: p, features: x, evidence: e,
+        symbol, entry_price: price, stop_loss: stop, take_profit: target, probability: p, features: x, evidence: extra ? { ...e, picked: true } : e,
         skipped_reason: unlikely ? UNLIKELY : e.against, bar_at: new Date(lastClose).toISOString(), due_at: new Date(now + v.params.maxBars * BAR_MS).toISOString(),
       }));
     }
@@ -265,16 +268,17 @@ export const onchainInputs = (pair, { btc = 0, mood = 0, flow = 0 }) =>
   [pair.change_1h / 100, pair.change_24h / 100, Math.log10(pair.liquidity_usd), pair.buys_1h / (pair.buys_1h + pair.sells_1h || 1), pair.volume_h24 / pair.liquidity_usd, btc / 100, mood, flow]
     .map((n) => (Number.isFinite(n) ? n : 0));
 
-/** On-chain coins: whatever is moving now, plus the ones users follow. */
-async function scanOnchain(v, evidence, { now, pairOf = pairByAddress, safe = checkToken }) {
+/** On-chain coins: the ones users picked, plus whatever is moving now. */
+async function scanOnchain(v, evidence, { now, picked, pairOf = pairByAddress, safe = checkToken }) {
   const wanted = new Map();
   const want = (chain, address) => address && isTokenAddress(chain, address) && wanted.set(`${chain}:${address}`, { chain, address });
+  const moving = new Set(evidence.moves.filter((m) => m.kind === "dex_spike" && m.side === "buy").map((m) => `${m.chain}:${m.to_address}`));
+  for (const c of picked.onchain) want(c.chain, c.address);
   for (const m of evidence.moves) if (m.kind === "dex_spike" && m.side === "buy" && now - Date.parse(m.ts) < HOUR) want(m.chain, m.to_address);
-  for (const w of await findRows("watchlist", {}, { limit: 500 })) if (w.address) want(w.chain, w.address);
   const holding = new Set((await findRows("lab_trades", { status: "open", strategy: v.strategy }, { limit: 1000 })).filter((t) => !t.skipped_reason).map((t) => `${t.version_id}:${t.token_mint}`));
   const btc = evidence.listed.BTC?.change_24h ?? 0;
   const opened = [];
-  for (const { chain, address } of [...wanted.values()].slice(0, 25)) {
+  for (const { chain, address } of [...wanted.values()].slice(0, 40)) {
     if (holding.has(`${v.id}:${address}`)) continue;
     const pair = await pairOf(chain, address).catch(() => null);
     if (!(pair?.price_usd > 0) || onchainProblem(pair)) continue;
@@ -288,7 +292,7 @@ async function scanOnchain(v, evidence, { now, pairOf = pairByAddress, safe = ch
     const { stop, target } = levels(v.strategy, v.params, pair.price_usd);
     opened.push(await open(v, {
       symbol: pair.symbol, chain: pair.chain, token_mint: address, venue: "dex", entry_price: pair.price_usd, stop_loss: stop, take_profit: target,
-      probability: p, features: x, evidence: e, skipped_reason: unlikely ? UNLIKELY : e.against,
+      probability: p, features: x, evidence: moving.has(`${chain}:${address}`) ? e : { ...e, picked: true }, skipped_reason: unlikely ? UNLIKELY : e.against,
       bar_at: new Date(Math.floor(now / BAR_MS) * BAR_MS).toISOString(), due_at: new Date(now + v.params.maxBars * BAR_MS).toISOString(),
     }));
   }
@@ -303,9 +307,9 @@ export async function scan(opts = {}) {
     await learn(opts);
     versions = await inUse();
   }
-  const evidence = opts.evidence ?? (await gather());
+  const [evidence, picked] = await Promise.all([opts.evidence ?? gather(), pickedCoins().catch((err) => (console.warn("[lab] picked coins:", err.message), { listed: [], onchain: [] }))]);
   const [chain, listed] = [versions.filter((v) => v.strategy === "onchain"), versions.filter((v) => v.strategy !== "onchain")];
-  const results = await Promise.allSettled([scanListed(listed, evidence, { ...opts, now }), ...chain.map((v) => scanOnchain(v, evidence, { ...opts, now }))]);
+  const results = await Promise.allSettled([scanListed(listed, evidence, { ...opts, now, picked }), ...chain.map((v) => scanOnchain(v, evidence, { ...opts, now, picked }))]);
   for (const r of results) if (r.status === "rejected") console.warn("[lab] scan failed:", r.reason?.message);
   const opened = results.flatMap((r) => r.value ?? []);
   if (opened.length) forget();
@@ -406,7 +410,7 @@ export async function report() {
 /** What the lab thinks of one listed coin right now, for the coin's own page. Null when it has no view. */
 export async function viewOf(symbol) {
   return cache.fetch(`view:${symbol}`, async () => {
-    if (!UNIVERSE.includes(symbol)) return null;
+    if (!UNIVERSE.includes(symbol) && !(await pickedCoins()).listed.includes(symbol)) return null;
     const names = await standings();
     if (names.every((s) => s.level === "preparing")) return null;
     const active = new Set(names.map((s) => s.version?.id));
