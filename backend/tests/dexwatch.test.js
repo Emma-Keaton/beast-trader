@@ -97,6 +97,10 @@ test("rows can be filtered by chain", () => {
 
 test("a non-response is empty, not an exception", () => {
   assert.deepEqual(parsePairsResponse(null), []);
+  assert.deepEqual(parsePairsResponse({}), []);
+  assert.deepEqual(parsePairsResponse({ pairs: "not-an-array" }), []);
+});
+
 // ── budget behaviour ───────────────────────────────────────────────────────
 
 test("the collector degrades to zero fetches once its budget is gone", async () => {
@@ -203,9 +207,6 @@ test("every chain's discovery queries are PAIR queries, not bare names", () => {
       );
     }
   }
-});
-  assert.deepEqual(parsePairsResponse({}), []);
-  assert.deepEqual(parsePairsResponse({ pairs: "not-an-array" }), []);
 });
 
 test("the raw provider payload is retained for rebuilds", () => {

@@ -41,7 +41,6 @@ export class Batcher {
       this.timer = null;
       this.flush();
     }, this.flushMs);
-    this.timer.unref?.();
   }
 
   async flush() {
