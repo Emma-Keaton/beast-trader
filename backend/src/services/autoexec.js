@@ -21,7 +21,9 @@
  * chain; this module goes through `checkPrerequisites` like every other path.
  */
 
-import { allMovers } from "./data.js";
+import { config } from "../config.js";
+import { chainMovers } from "./data.js";
+import { tradingPair } from "./exchange.js";
 import { marketSnapshot } from "./snapshot.js";
 import { predict, predictBest } from "./predict.js";
 import { research } from "./research.js";
@@ -137,11 +139,11 @@ export async function considerCandidate({ deviceId, symbol, chain, settings }) {
 
   const gate = await checkPrerequisites({
     deviceId,
-    symbol: plan.symbol,
+    symbol: tradingPair(plan.symbol),
     side: plan.side === "BUY" ? "buy" : "sell",
     notionalUsd: plan.notional_usd,
     intent: mode,
-    exchangeId: settings?.exchange_id,
+    exchangeId: settings?.exchange_id ?? config.exchangeId,
     modelBasis: prediction.basis,
     // The chain's breaker stands in for the global one: the global breaker
     // covers app-wide concerns, this one covers this venue.
@@ -265,7 +267,7 @@ export async function runAutoExecutor(deviceId, opts = {}) {
 
     let movers = [];
     try {
-      movers = await allMovers({ limit: CANDIDATES_PER_CHAIN, chain: chain === "cex" ? undefined : chain });
+      movers = await chainMovers(chain, CANDIDATES_PER_CHAIN);
     } catch (err) {
       results.push({ chain, label: profile.label, error: err.message, traded: 0, skipped: 0, refused: 0 });
       continue;

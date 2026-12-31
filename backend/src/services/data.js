@@ -306,6 +306,17 @@ export function allMovers(limit = 12) {
 }
 
 /**
+ * Movers on one venue, for the auto-executor's per-chain sweep.
+ *
+ * `cex` means coins listed on exchanges. For a chain, the wide list is fetched
+ * once (it is cached) and filtered, rather than sweeping every chain per chain.
+ */
+export async function chainMovers(chain, limit = 8) {
+  if (chain === "cex") return ((await cmcMovers(limit)) ?? []).slice(0, limit);
+  return (await allMovers(60)).filter((t) => t.chain === chain).slice(0, limit);
+}
+
+/**
  * De-duplicate tokens from overlapping feeds, keeping the richest row.
  *
  * A token can appear in the boost feed, the chain sweep and CoinMarketCap at
@@ -396,14 +407,15 @@ export function dedupeBestPair(pairs) {
  * unavoidable with this API, and politeness on a shared free-tier IP matters
  * more than completeness.
  */
-async function resolvePairs(rows) {
+export async function resolvePairs(rows) {
   const out = [];
   for (const row of rows.slice(0, 12)) {
     const url = pairUrl(row);
     if (!url) continue;
     const j = await soft(() => getJSON(`${DS}${url}`, { timeoutMs: 6000, retries: 1 }), null);
     // A token can have several pools; the deepest one is the tradeable one.
-    const pair = dedupeBestPair(j?.pairs ?? [])[0];
+    // `/token-pairs/v1` answers a bare array; `/latest/dex/pairs` wraps it.
+    const pair = dedupeBestPair(Array.isArray(j) ? j : (j?.pairs ?? []))[0];
     if (pair) out.push(pair);
   }
   return out;

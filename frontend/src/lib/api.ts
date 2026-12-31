@@ -3,44 +3,127 @@ import { getOrCreateDeviceId } from "./device";
 const API_URL = (import.meta.env.VITE_API_URL as string | undefined) || "";
 const TOKEN_KEY = "beast_jwt";
 
+/**
+ * Signed launch data, present only when opened as a Telegram Mini App. Telegram
+ * puts it in the URL fragment, so it is read before the router can drop it. The
+ * server verifies the signature; nothing here is trusted as identity.
+ */
+const telegramLaunch =
+  new URLSearchParams(window.location.hash.slice(1)).get("tgWebAppData") || sessionStorage.getItem("beast_tg_launch");
+if (telegramLaunch) sessionStorage.setItem("beast_tg_launch", telegramLaunch);
+
+/** Telegram sessions live per tab, so they never mix with a browser identity. */
+const tokenStore = telegramLaunch ? sessionStorage : localStorage;
+
 function token(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
+  return tokenStore.getItem(TOKEN_KEY);
 }
 
-/** Exchange the device id for a 30-day JWT (backend owns the secret). */
-async function ensureSession(): Promise<string | null> {
-  if (token()) return token();
+let pendingSession: Promise<string | null> | null = null;
+
+/** Get a 30-day session token (the backend owns the secret). Concurrent callers share one request. */
+function ensureSession(): Promise<string | null> {
+  const have = token();
+  if (have) return Promise.resolve(have);
+  pendingSession ??= openSession().finally(() => {
+    pendingSession = null;
+  });
+  return pendingSession;
+}
+
+async function openSession(): Promise<string | null> {
   try {
-    const res = await fetch(`${API_URL}/api/auth/session`, {
+    const res = await fetch(`${API_URL}/api/auth/${telegramLaunch ? "telegram" : "session"}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-Device-ID": getOrCreateDeviceId() },
-      body: JSON.stringify({ deviceId: getOrCreateDeviceId() }),
+      headers: { "Content-Type": "application/json", ...(telegramLaunch ? {} : { "X-Device-ID": getOrCreateDeviceId() }) },
+      body: JSON.stringify(telegramLaunch ? { initData: telegramLaunch } : { deviceId: getOrCreateDeviceId() }),
     });
     if (!res.ok) return null;
     const j = await res.json();
-    localStorage.setItem(TOKEN_KEY, j.token);
+    tokenStore.setItem(TOKEN_KEY, j.token);
     return j.token;
   } catch {
     return null;
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  await ensureSession();
+async function request<T>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
+  const session = await ensureSession();
   const res = await fetch(`${API_URL}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
-      "X-Device-ID": getOrCreateDeviceId(),
-      ...(token() ? { Authorization: `Bearer ${token()}` } : {}),
+      ...(session ? { Authorization: `Bearer ${session}` } : {}),
       ...(init.headers || {}),
     },
   });
+  // The session expired or the server's secret changed. Sign in again, once.
+  if (res.status === 401 && session && !retried) {
+    if (token() === session) tokenStore.removeItem(TOKEN_KEY);
+    return request<T>(path, init, true);
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: res.statusText }));
     throw new Error(body.error || `request failed: ${res.status}`);
   }
   return res.json() as Promise<T>;
+}
+
+/** Trading levels read out of a message. Prices are null or empty when the message gave none. */
+export interface StructuredSignal {
+  kind: "trade" | "whale" | "news" | "none";
+  symbol: string | null;
+  side: "buy" | "sell" | null;
+  entry: number[];
+  stop_loss: number | null;
+  take_profits: number[];
+  clarity: number;
+}
+
+export interface AiSignal {
+  id: string;
+  kind: StructuredSignal["kind"];
+  symbol: string | null;
+  side: "buy" | "sell" | null;
+  confidence: number;
+  structured: StructuredSignal;
+  parser: string;
+  status: "new" | "executing" | "executed" | "proposed" | "blocked" | "ignored";
+  status_reason: string | null;
+  latency_ms: number | null;
+  created_at: string;
+}
+
+export interface MoneyMovement {
+  id: string;
+  kind: "cex_trade" | "cex_spike" | "dex_spike" | "whale_transfer";
+  symbol: string;
+  chain: string;
+  side: string;
+  amount_usd: number;
+  from_address: string | null;
+  to_address: string | null;
+  source: string;
+  detail: Record<string, unknown> | null;
+  ts: string;
+}
+
+export interface SignalSource {
+  id: string;
+  source_type: "channel" | "group" | "website";
+  source_name: string;
+  is_active: boolean;
+  settled_signals: number;
+  winning_signals: number;
+  last_error: string | null;
+}
+
+export interface SignalPrefs {
+  auto_trade: boolean;
+  min_confidence: number;
+  max_position_usd: number;
+  notify_signals: boolean;
+  notify_whales: boolean;
 }
 
 // ── API surface used by pages ─────────────────────────────
@@ -186,6 +269,7 @@ export const api = {
       lastValidBlockHeight: number | null;
       requiresUserSignature: true;
     }>("/api/wallet/swap", { method: "POST", body: JSON.stringify(body) }),
+  currentRisk: () => request<RiskResult>("/api/risk"),
   risk: (position: number) =>
     request<RiskResult>("/api/risk", { method: "PUT", body: JSON.stringify({ position }) }),
 
@@ -213,6 +297,19 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  aiSignals: () => request<AiSignal[]>("/api/ai-signals"),
+  readSignal: (text: string) => request<AiSignal>("/api/ai-signals", { method: "POST", body: JSON.stringify({ text }) }),
+  executeAiSignal: (id: string) =>
+    request<{ order?: Order; proposal?: Proposal }>(`/api/ai-signals/${encodeURIComponent(id)}/execute`, { method: "POST" }),
+  movements: (kind = "") => request<MoneyMovement[]>(`/api/money-movements${kind ? `?kind=${kind}` : ""}`),
+  signalSources: () => request<SignalSource[]>("/api/signal-sources"),
+  addSignalSource: (type: "channel" | "website", value: string) =>
+    request<SignalSource>("/api/signal-sources", { method: "POST", body: JSON.stringify({ type, value }) }),
+  toggleSignalSource: (id: string, is_active: boolean) =>
+    request<SignalSource>(`/api/signal-sources/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ is_active }) }),
+  removeSignalSource: (id: string) => request<{ ok: boolean }>(`/api/signal-sources/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  signalPrefs: () => request<SignalPrefs>("/api/user-preferences"),
+  saveSignalPrefs: (p: Partial<SignalPrefs>) => request<SignalPrefs>("/api/user-preferences", { method: "PUT", body: JSON.stringify(p) }),
   paper: () => request<PaperRecord>("/api/paper"),
   improvement: () => request<ImprovementReport>("/api/improvement"),
   runImprovement: () => request<ImprovementRun>("/api/improvement/run", { method: "POST" }),

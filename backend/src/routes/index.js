@@ -1,11 +1,11 @@
 import { Router } from "express";
-import { issueToken } from "../auth.js";
-import { config, usingSupabase } from "../config.js";
-import { deleteRow, encryptSecret, getSettings, insertRow, listCollection, putSettings, verifySupabase } from "../store.js";
+import { isDeviceId, issueToken, telegramIdentity, verifyInitData } from "../auth.js";
+import { config, productionProblems, usingSupabase } from "../config.js";
+import { deleteRow, encryptSecret, getSettings, insertRow, listCollection, putSettings, updateRow, verifySupabase } from "../store.js";
 import { setTradingMode } from "../services/gate.js";
 import { SUPPORTED_EXCHANGES } from "../services/exchange.js";
 import { PROPOSAL_STATUS, isLive } from "../services/assisted.js";
-import { applyRiskProfile, describeProfile } from "../ml/riskprofile.js";
+import { applyRiskProfile, describeProfile, riskProfile } from "../ml/riskprofile.js";
 import { capabilities, describeCapabilities, TRADING_MODES, AUTHORITIES, CUSTODIES } from "../services/capabilities.js";
 import { quoteSwap, buildSwapTransaction } from "../services/solana.js";
 import { SESSION_LIMITS, buildSessionApproval, buildRevocation, sessionUsable, sessionRemaining } from "../services/sessionkeys.js";
@@ -35,16 +35,17 @@ import { executeOrder, planOrder, liveTradingEnabled } from "../services/executo
 import { manualRefresh, runOnce } from "../services/poller.js";
 import { modelInfo } from "../ml/registry.js";
 import { paperStats } from "../ml/paper.js";
-import { board } from "../ml/scoreboard.js";
+import { board, loadBoard } from "../ml/scoreboard.js";
 import { runAutoExecutor, status as autoexecStatus, readiness as liveReadinessFor } from "../services/autoexec.js";
 import { improvementReport, learningProgress, runImprovementCycle } from "../services/improve.js";
+import { rateLimit } from "../core/ratelimit.js";
 
 /**
  * Express 4 does not await async handlers, so a rejected promise never
  * reaches the error middleware and the request hangs until it times out.
  * `ah` forwards rejections so every route fails fast and predictably.
  */
-const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+export const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 const OFFLINE = "We can't reach the market data right now. Please try again in a moment.";
 
@@ -71,7 +72,7 @@ publicRouter.get("/health", async (_req, res) => {
   res.json({
     // `ok` reflects reality: a configured-but-rejected database is not a healthy
     // deployment, whatever else is working.
-    ok: supabase.connected || supabase.status === "not_configured",
+    ok: (supabase.connected || supabase.status === "not_configured") && productionProblems().length === 0,
     mode: config.tradingMode,
     // Which network live orders would hit. Surfaced because "why is it in
     // testnet" is a question a health endpoint should be able to answer rather
@@ -122,10 +123,17 @@ publicRouter.get("/model", (_req, res) => {
  */
 publicRouter.post("/auth/session", (req, res) => {
   const deviceId = req.get("X-Device-ID") || req.body?.deviceId;
-  if (!deviceId) {
-    return res.status(400).json({ error: "a device id is required" });
+  if (!isDeviceId(deviceId)) {
+    return res.status(400).json({ error: "a valid device id is required" });
   }
   res.json({ token: issueToken(deviceId), expiresInDays: config.jwtTtlDays });
+});
+
+/** Exchange Telegram's signed Mini App launch data for a session. */
+publicRouter.post("/auth/telegram", (req, res) => {
+  const user = verifyInitData(req.body?.initData);
+  if (!user) return res.status(401).json({ error: "Telegram sign-in could not be verified" });
+  res.json({ token: issueToken(telegramIdentity(user.id)), expiresInDays: config.jwtTtlDays });
 });
 
 /**
@@ -358,6 +366,7 @@ publicRouter.get("/improvement/progress", ah(async (_req, res) => {
  * path no matter how confident its calls look.
  */
 publicRouter.get("/models/board", ah(async (_req, res) => {
+  await loadBoard();
   res.json(board());
 }));
 
@@ -384,7 +393,7 @@ deviceRouter.get("/live/readiness", ah(async (req, res) => {
 
 // Force a cycle now. Useful after seeding data or when debugging, and it still
 // obeys every gate: a forced run can still only ever *propose* a challenger.
-publicRouter.post("/improvement/run", ah(async (_req, res) => {
+deviceRouter.post("/improvement/run", rateLimit({ windowMs: 600_000, max: 2, key: (req) => req.deviceId }), ah(async (_req, res) => {
   res.json(await runImprovementCycle({ force: true }));
 }));
 
@@ -408,11 +417,12 @@ deviceRouter.post("/trades/execute", ah(async (req, res) => {
       stop_price: null,
       reason: "You placed this trade yourself",
       model: "placed-by-you",
+      basis: "manual",
     },
     settings,
   );
   if (!plan) return res.status(400).json({ error: "There's nothing to trade right now." });
-  const order = await executeOrder(req.deviceId, plan);
+  const order = await executeOrder(req.deviceId, plan, { confirmedByUser: true });
   res.status(201).json(order);
 }));
 
@@ -499,6 +509,12 @@ deviceRouter.put("/settings", ah(async (req, res) => {
  * the consequences immediately — every number the user is agreeing to — without a
  * second round trip and without the UI having to reimplement the mapping.
  */
+deviceRouter.get("/risk", ah(async (req, res) => {
+  const settings = (await getSettings(req.deviceId)) ?? {};
+  const profile = riskProfile(Number.isFinite(settings.risk_level) ? settings.risk_level : 50);
+  res.json({ profile, settings: maskSettings(settings), description: describeProfile(profile), chosen: Number.isFinite(settings.risk_level) });
+}));
+
 deviceRouter.put("/risk", ah(async (req, res) => {
   const position = Number(req.body?.position);
   if (!Number.isFinite(position)) return res.status(400).json({ error: "position must be a number" });
@@ -784,3 +800,4 @@ function maskSettings(s) {
     }
   return out;
 }
+

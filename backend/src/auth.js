@@ -1,13 +1,28 @@
+import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
 import { config } from "./config.js";
 
 /**
- * Device-scoped auth (no signup / no login).
- * The frontend owns a persistent device id (X-Device-ID header).
- * POST /api/auth/session exchanges it for a 30-day HS256 JWT.
- * All other endpoints accept either the JWT (Authorization: Bearer)
- * or the raw X-Device-ID header (convenience during development).
+ * Two ways to get a session, one identity field (`deviceId`).
+ *
+ *  - Browser: a random device id generated on first visit. It is unguessable,
+ *    so holding it is the credential; it is exchanged once for a signed token.
+ *  - Telegram: `initData` signed by Telegram. The id becomes `tg:<user id>`.
+ *
+ * Telegram ids are public and guessable, so a `tg:` identity is only ever issued
+ * after the signature verifies. Accepting one from a header would let anyone
+ * trade as anyone.
  */
+
+const DEVICE_ID = /^[A-Za-z0-9_-]{16,64}$/;
+const INIT_DATA_MAX_AGE_S = 24 * 3600;
+
+export const telegramIdentity = (userId) => `tg:${userId}`;
+
+/** A browser device id we are willing to issue a session for. */
+export function isDeviceId(id) {
+  return typeof id === "string" && DEVICE_ID.test(id) && !/^\d+$/.test(id);
+}
 
 export function issueToken(deviceId) {
   return jwt.sign({ sub: deviceId, typ: "device-session" }, config.jwtSecret, {
@@ -16,22 +31,56 @@ export function issueToken(deviceId) {
 }
 
 export function verifyToken(token) {
-  return jwt.verify(token, config.jwtSecret);
+  return jwt.verify(token, config.jwtSecret, { algorithms: ["HS256"] });
+}
+
+/** Constant-time comparison that tolerates different lengths. */
+export function safeEqual(a, b) {
+  const h = (x) => crypto.createHash("sha256").update(String(x ?? "")).digest();
+  return crypto.timingSafeEqual(h(a), h(b));
+}
+
+/**
+ * Verify Telegram Mini App `initData`.
+ * https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
+ *
+ * @returns the Telegram user, or null when the data is forged, stale or malformed
+ */
+export function verifyInitData(initData, { botToken = config.telegram.botToken, now = Date.now() } = {}) {
+  if (!botToken || typeof initData !== "string" || initData.length > 8192) return null;
+  const params = new URLSearchParams(initData);
+  const hash = params.get("hash");
+  if (!hash) return null;
+  params.delete("hash");
+  const check = [...params].map(([k, v]) => `${k}=${v}`).sort().join("\n");
+  const secret = crypto.createHmac("sha256", "WebAppData").update(botToken).digest();
+  const expected = crypto.createHmac("sha256", secret).update(check).digest("hex");
+  if (!safeEqual(expected, hash)) return null;
+  const age = now / 1000 - Number(params.get("auth_date"));
+  if (!Number.isFinite(age) || age > INIT_DATA_MAX_AGE_S || age < -300) return null;
+  try {
+    const user = JSON.parse(params.get("user") ?? "null");
+    return user?.id ? user : null;
+  } catch {
+    return null;
+  }
 }
 
 export function requireDevice(req, res, next) {
-  let deviceId = req.header("X-Device-ID");
   const auth = req.header("Authorization");
   if (auth?.startsWith("Bearer ")) {
     try {
-      deviceId = verifyToken(auth.slice(7)).sub;
+      req.deviceId = verifyToken(auth.slice(7)).sub;
+      return next();
     } catch {
       return res.status(401).json({ error: "invalid token" });
     }
   }
-  if (!deviceId || typeof deviceId !== "string" || deviceId.length > 64) {
-    return res.status(401).json({ error: "missing X-Device-ID" });
+  // The bare header is a local-development convenience only.
+  const deviceId = req.header("X-Device-ID");
+  if (!config.production && isDeviceId(deviceId)) {
+    req.deviceId = deviceId;
+    return next();
   }
-  req.deviceId = deviceId;
-  next();
+  return res.status(401).json({ error: "a session is required" });
 }

@@ -22,7 +22,8 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { config } from "../config.js";
+import { config, usingSupabase } from "../config.js";
+import { loadState, saveState } from "../store.js";
 
 const FILE = path.join(config.dataDir, "scoreboard.json");
 const MAX_PER_MODEL = 500;
@@ -161,6 +162,24 @@ export function board() {
     .map((s, i) => ({ ...s, rank: i + 1 }));
   const unranked = all.filter((s) => s.settled === 0).map((s) => ({ ...s, rank: null }));
   return { models: [...ranked, ...unranked], updatedAt: db.updatedAt };
+}
+
+/**
+ * Serverless instances have no lasting disk, so with a database configured the
+ * board is loaded before it is used and written back afterwards. Locally the
+ * file stays the only copy.
+ */
+export async function loadBoard() {
+  if (!usingSupabase) return;
+  const saved = await loadState("scoreboard");
+  if (!saved?.models) return;
+  cache = saved;
+  write();
+  loadedAt = Date.now();
+}
+
+export async function saveBoard() {
+  if (usingSupabase) await saveState("scoreboard", read());
 }
 
 /** Remove a model's record. Used by tests and by an explicit reset. */

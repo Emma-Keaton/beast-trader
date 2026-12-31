@@ -244,7 +244,7 @@ export default function SettingsPage({ onSaved }: { onSaved: (s: DeviceSettings)
   }
   useEffect(() => {
     api.exchanges().then((r) => setVenues(r.exchanges ?? [])).catch(() => setVenues([]));
-    api.risk(50).then((r) => { setRisk(r); setRiskLevel(r.profile.position); }).catch(() => {});
+    api.currentRisk().then((r) => { setRisk(r); setRiskLevel(r.profile.position); }).catch(() => {});
     api.capabilities().then(setCaps).catch(() => {});
   }, []);
 

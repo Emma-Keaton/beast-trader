@@ -82,8 +82,13 @@ function readJson(file, fallback) {
 }
 
 function writeJson(file, value) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(value, null, 2));
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(value, null, 2));
+  } catch (err) {
+    // With Supabase the durable copy is the table; a read-only disk is normal.
+    if (!usingSupabase) throw err;
+  }
 }
 
 /* ── Durable storage ────────────────────────────────────────────────────────

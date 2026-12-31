@@ -9,6 +9,7 @@ import Dashboard from "./pages/Dashboard";
 import Markets from "./pages/Markets";
 import Watchlist from "./pages/Watchlist";
 import Signals from "./pages/Signals";
+import Radar from "./pages/Radar";
 import SettingsPage from "./pages/Settings";
 import ProposalsPage from "./pages/Proposals";
 
@@ -32,6 +33,7 @@ export default function App() {
           <Route path="/markets" element={<Markets />} />
           <Route path="/watchlist" element={<Watchlist />} />
           <Route path="/signals" element={<Signals />} />
+          <Route path="/radar" element={<Radar />} />
           <Route path="/proposals" element={<ProposalsPage />} />
           <Route path="/settings" element={<SettingsPage onSaved={setSettings} />} />
           <Route path="*" element={<Navigate to="/" replace />} />

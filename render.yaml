@@ -10,6 +10,11 @@ services:
     envVars:
       - key: JWT_SECRET
         generateValue: true
+      # The backend refuses production traffic until these are set.
+      - key: CRON_SECRET
+        generateValue: true
+      - key: CORS_ORIGINS
+        sync: false
       - key: POLL_INTERVAL_MS
         value: "30000"
       - key: TRADING_MODE

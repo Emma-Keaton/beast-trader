@@ -129,6 +129,9 @@ export async function getJSON(url, opts = {}) {
     if (attempt > 0) await sleep(backoffMs(attempt));
     try {
       const json = await schedule(host, async () => {
+        // Calls queue per host. If the ones ahead of us just proved the host is
+        // down, waiting out our own timeout as well would only stall the job.
+        if (breakerState(host).state === "open") throw new SoftError(`${host} is recovering`, "circuit-open");
         const res = await fetch(url, {
           signal: AbortSignal.timeout(timeoutMs),
           headers: { accept: "application/json", "user-agent": userAgent, ...headers },

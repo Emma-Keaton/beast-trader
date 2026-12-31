@@ -1,5 +1,5 @@
 import { NavLink } from "react-router-dom";
-import { LayoutDashboard, Search, Star, Activity, Settings, PenLine } from "lucide-react";
+import { LayoutDashboard, Search, Star, Activity, Radar, Settings, PenLine } from "lucide-react";
 import { cx } from "./ui";
 
 const NAV = [
@@ -7,6 +7,7 @@ const NAV = [
   { to: "/markets", label: "Markets", icon: Search },
   { to: "/watchlist", label: "My Coins", icon: Star },
   { to: "/signals", label: "Tips", icon: Activity },
+  { to: "/radar", label: "Radar", icon: Radar },
   { to: "/proposals", label: "To sign", icon: PenLine },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
@@ -75,13 +76,13 @@ export function Layout({ children, walletLabel }: { children: React.ReactNode; w
       </header>
 
       {/* Main column */}
-      <main className="mx-auto w-full max-w-shell px-4 pb-28 pt-6 sm:px-6 md:ml-60 md:pb-10 lg:px-8">
+      <main className="mx-auto w-full max-w-shell px-4 pb-28 pt-6 sm:px-6 md:ml-60 md:w-[calc(100%-15rem)] md:pb-10 lg:px-8">
         {children}
       </main>
 
       {/* Mobile bottom tab bar */}
       <nav
-        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden dark:border-slate-800 dark:bg-slate-900/95"
+        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-7 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden dark:border-slate-800 dark:bg-slate-900/95"
       >
         {NAV.map((n) => (
           <NavLink

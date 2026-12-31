@@ -8,8 +8,6 @@ import { recordSignal } from "../ml/scoreboard.js";
 import { forecastEnsemble } from "./predict.js";
 import { runAutoExecutor } from "./autoexec.js";
 import { runImprovementCycle } from "./improve.js";
-import { tick as dexTick } from "./dexwatch.js";
-import { tick as whaleTick } from "./whalewatch.js";
 
 /**
  * Watchlist auto-poller.
@@ -156,60 +154,26 @@ function startAutoExecLoop() {
 }
 
 /**
- * The DEX observation loop.
- *
- * On its own timer, separate from the 30-second market poller, because this is
- * not a per-user task: the snapshots are facts about pools, shared by everyone,
- * and the cost is metered. It collects Solana only for now — see dexwatch.tick.
- *
- * Runs once immediately as well as on the interval, because a collector that
- * waits a full period before its first observation means the first `liquidity_trend`
- * window does not exist for that long. On a Render spin-down the process is
- * usually short-lived, so an immediate first tick is often the ONLY tick.
+ * Timers for a long-running host. Vercel runs the same jobs from
+ * `/api/cron/*` instead. The import is deferred because jobs.js uses runOnce.
  */
-function startDexWatchLoop() {
-  const run = async () => {
-    try {
-      await dexTick();
-    } catch (err) {
-      // Swallowed for the same reason every other loop here swallows: a
-      // data-collection failure must never stop pricing and predictions.
-      console.warn("[dexwatch] tick failed:", err.message);
-    }
+function startJobLoops() {
+  const every = (name, ms) => {
+    const run = async () => {
+      try {
+        const { runJob } = await import("./jobs.js");
+        await runJob(name);
+      } catch (err) {
+        // A collection failure must never stop pricing and predictions.
+        console.warn(`[${name}] failed:`, err.message);
+      }
+    };
+    setInterval(run, ms).unref?.();
+    run();
   };
-
-  const timer = setInterval(run, config.dexWatchIntervalMs);
-  timer.unref?.();
-  run(); // immediate first observation
-  return timer;
-}
-
-/**
- * The whale flow loop.
- *
- * Same reasoning as the DEX loop — shared, metered observation work that is
- * not per-user — but a slower cadence (default 10 minutes) because each tick
- * spends Helius credits and flows are measured in hours, not seconds.
- *
- * When `HELIUS_API_KEY` is unset the first run logs one "disabled" line and
- * every later run returns immediately without touching the network, so this
- * timer is a no-op in a keyless deployment rather than a source of errors.
- */
-function startWhaleWatchLoop() {
-  const run = async () => {
-    try {
-      await whaleTick();
-    } catch (err) {
-      // Swallowed for the same reason every other loop here swallows: a
-      // collection failure must never stop pricing and predictions.
-      console.warn("[whalewatch] tick failed:", err.message);
-    }
-  };
-
-  const timer = setInterval(run, config.whaleWatchIntervalMs);
-  timer.unref?.();
-  run(); // immediate first collection window
-  return timer;
+  every("dex", Math.max(config.dexWatchIntervalMs, 5 * 60_000));
+  every("flow", 60_000);
+  every("signals", 60_000);
 }
 
 export function startPoller() {
@@ -224,7 +188,6 @@ export function startPoller() {
   timer.unref?.();
   startImprovementLoop();
   startAutoExecLoop();
-  startDexWatchLoop();
-  startWhaleWatchLoop();
+  startJobLoops();
   return timer;
 }

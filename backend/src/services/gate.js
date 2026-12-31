@@ -31,8 +31,12 @@ import { getSettings } from "../store.js";
 import { liveTradingEnabled } from "./executor.js";
 import { riskProfile } from "../ml/riskprofile.js";
 import { capabilities } from "./capabilities.js";
+import { syncSafety } from "./safety.js";
 
 const add = (checks, name, passed, detail) => checks.push({ name, passed: Boolean(passed), detail });
+
+/** Settled signals a source needs before it may trade live unattended. */
+export const SOURCE_MIN_SETTLED = 20;
 
 /** Caps a live order must respect, overridable per device. */
 export const DEFAULT_LIMITS = {
@@ -69,6 +73,15 @@ export async function checkPrerequisites(ctx) {
   //    halted Solana executor stops Solana without halting every other chain.
   //    It can only ever be *more* restrictive than the global one — an override
   //    can stop trading, never re-enable it.
+  //    The shared state is re-read first, so a halt raised on one instance stops
+  //    every other. If it cannot be read, live orders are refused.
+  const safety = await syncSafety();
+  add(
+    checks,
+    "kill_switch",
+    safety.ok ? !safety.halted : intent !== "live",
+    safety.halted ? safety.reason || "trading is halted" : "the kill switch is off",
+  );
   const breaker = ctx.breakerOverride ?? getBreaker();
   const globalBreaker = getBreaker();
   add(
@@ -201,6 +214,22 @@ export async function checkPrerequisites(ctx) {
       );
     }
 
+    // 5b. An outside signal source earns live execution the same way a model
+    //     does: by a settled record. A stranger's channel with no history can
+    //     drive paper trades, or a trade the user confirms, never an unattended one.
+    if (modelBasis === "signal") {
+      const src = ctx.source;
+      const proven = Boolean(src) && src.settled_signals >= SOURCE_MIN_SETTLED && Number(src.total_pnl_pct) > 0;
+      add(
+        checks,
+        "source_proven",
+        proven,
+        proven
+          ? "this source has a profitable settled record"
+          : `this source needs ${SOURCE_MIN_SETTLED} settled signals with a net profit before it can trade live on its own`,
+      );
+    }
+
     // 6. Caps. Last, because these depend on the order's own numbers rather
     //    than on configuration.
     add(
@@ -276,6 +305,9 @@ export async function liveReadiness(deviceId) {
   const settings = (await getSettings(deviceId).catch(() => null)) ?? {};
   const checks = [];
 
+  const safety = await syncSafety();
+  add(checks, "kill_switch", safety.ok && !safety.halted, safety.halted ? safety.reason : "the kill switch is off");
+
   const breaker = getBreaker();
   add(checks, "breaker_closed", breaker.canTrade(), breaker.canTrade() ? "no active safety halt" : breaker.reason);
 
@@ -323,7 +355,9 @@ export async function liveReadiness(deviceId) {
   add(
     checks,
     "limits_configured",
-    Boolean(settings.risk_limits),
+    // The risk slider is the only control the app offers for this, and it writes
+    // `risk_level`. Requiring `risk_limits` alone made readiness unreachable.
+    Boolean(settings.risk_limits) || Number.isFinite(settings.risk_level),
     "set your risk limits so orders stay inside them",
   );
 

@@ -1,0 +1,37 @@
+{
+  "name": "beast-trader-telegram",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Telegram Serverless - frontend, scheduler, and state store",
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js",
+    "build": "tsc",
+    "lint": "oxlint src"
+  },
+  "dependencies": {
+    "@telegram-apps/toolkit": "^2.1.0",
+    "@libsql/client": "^0.6.0",
+    "cors": "^2.8.6",
+    "dotenv": "^16.4.0",
+    "express": "^5.3.0",
+    "grammy": "^1.29.0",
+    "zod": "^3.22.0"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.5",
+    "@types/express": "^4.17.21",
+    "@types/node": "^20.0.0",
+    "oxlint": "^0.16.0",
+    "tsx": "^4.7.0",
+    "typescript": "^5.3.0"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "name": "beast-trader-telegram",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Beast-Trader Telegram Bot - commands and webhook handler",
+  "type": "module",
+  "scripts": {
+    "dev": "vercel dev",
+    "deploy": "vercel --prod",
+    "build": "tsc --noEmit"
+  },
+  "dependencies": {
+    "grammy": "^1.23.0",
+    "@supabase/supabase-js": "^2.39.0",
+    "@telegram-apps/toolkit": "^2.1.0",
+    "zod": "^3.22.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.3.0",
+    "tsx": "^4.7.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -26,6 +26,11 @@
 --   whale_flows     per-wallet DEX flow events
 --   whale_profiles  per-wallet rollups
 --   kronos_calls    Kronos sidecar forecasts joined to realized returns later
+--   app_state       kill switch, breaker state and job leases
+--   signal_sources  channels and feeds a user follows
+--   raw_signals     messages as received, de-duplicated
+--   ai_signals      messages interpreted into one structured format
+--   money_movements tracked token flows (exchange/bridge/whale)
 --
 -- SECURITY, LAYER 2: the service-role key.
 --
@@ -45,8 +50,7 @@ create table if not exists watchlist (
   token_id text,          -- coingecko id for CEX-listed tokens
   chain text default 'coingecko',
   source text default 'coingecko',
-  created_at timestamptz default now(),
-  unique (device_id, symbol)
+  created_at timestamptz default now()
 );
 
 create table if not exists orders (
@@ -69,19 +73,15 @@ create table if not exists orders (
   filled_at timestamptz,
   pnl_usd numeric,
   note text,
-  -- Training columns. An executed order is the highest-quality training record
-  -- the app can produce: it carries a real fill, real fees and real size. Without
-  -- these the orders table is a display log only, and every model learns from
-  -- synthetic paper calls rather than from what was actually traded.
-  probability numeric,    -- calibrated P(up) the decision was made on
-  model text,             -- which model produced it (champion or a challenger)
-  features jsonb,         -- feature vector at decision time
-  features_version text,  -- which feature build produced this vector
-  -- Outcome columns, filled when the position closes. `pnl_pct` is net of fees
-  -- and is the figure the retrainer treats as the label.
+  -- Training columns.
+  probability numeric,
+  model text,
+  features jsonb,
+  features_version text,
+  -- Outcome columns.
   exit_price numeric,
   pnl_pct numeric,
-  due_at timestamptz,     -- when this position is marked to market
+  due_at timestamptz,
   settled_at timestamptz,
   created_at timestamptz default now()
 );
@@ -397,19 +397,135 @@ create table if not exists kronos_calls (
 
 create index if not exists kronos_calls_symbol_ts on kronos_calls (symbol, created_at desc);
 
--- RLS. These are read by the backend's service role like every other table.
--- Enabled and deliberately not forced — see the note above.
-alter table dex_snapshots enable row level security;
-alter table whale_flows   enable row level security;
-alter table whale_profiles enable row level security;
-alter table kronos_calls  enable row level security;
+-- ── Signals and market flow ─────────────────────────────────────────────────
+-- Identity is `device_id` everywhere. A Telegram user is 'tg:<user id>', a value
+-- only issued after Telegram's signature has been verified.
 
--- Add the new tables to the verification query at the top of this section.
---   select c.relname, c.relrowsecurity as rls,
---          (select count(*) from pg_policies where tablename = c.relname) as policies
---     from pg_class c
---    where c.relname in ('watchlist','orders','research_logs','device_settings',
---                        'paper_calls','proposals','model_registry',
---                        'dex_snapshots','whale_flows','whale_profiles','kronos_calls')
---    order by 1;
--- backend is not using the service-role key.
+create table if not exists app_state (
+  key text primary key,
+  value jsonb,
+  updated_at timestamptz default now()
+);
+
+create table if not exists signal_sources (
+  id uuid primary key default gen_random_uuid(),
+  device_id text not null,
+  source_type text not null check (source_type in ('channel', 'group', 'website')),
+  source_ref text not null,              -- channel name, group id, or feed URL
+  source_name text not null,
+  is_active boolean not null default true,
+  -- Track record, updated only when a resulting order settles.
+  settled_signals integer not null default 0,
+  winning_signals integer not null default 0,
+  total_pnl_pct numeric not null default 0,
+  last_polled_at timestamptz,
+  last_error text,
+  created_at timestamptz default now(),
+  unique (device_id, source_type, source_ref)
+);
+create index if not exists signal_sources_ref_idx on signal_sources (source_type, source_ref) where is_active;
+
+create table if not exists raw_signals (
+  id uuid primary key default gen_random_uuid(),
+  device_id text not null,
+  source_id uuid references signal_sources (id) on delete set null,
+  source_type text not null,
+  dedupe_key text not null,
+  raw_text text not null,
+  posted_at timestamptz,
+  created_at timestamptz default now(),
+  unique (device_id, dedupe_key)
+);
+
+create table if not exists ai_signals (
+  id uuid primary key default gen_random_uuid(),
+  device_id text not null,
+  raw_signal_id uuid references raw_signals (id) on delete set null,
+  source_id uuid references signal_sources (id) on delete set null,
+  source_type text not null,
+  kind text not null,                    -- trade | whale | news | none
+  symbol text,
+  side text check (side in ('buy', 'sell')),
+  confidence numeric not null default 0 check (confidence between 0 and 1),
+  structured jsonb not null,             -- the full interpreted signal
+  parser text not null,                  -- rules | llm | flow
+  status text not null default 'new',    -- new | executing | executed | proposed | blocked | ignored
+  status_reason text,
+  order_id uuid,
+  latency_ms integer,                    -- message received to decision made
+  posted_at timestamptz,
+  created_at timestamptz default now()
+);
+create index if not exists ai_signals_device_idx on ai_signals (device_id, created_at desc);
+
+-- Facts about the market, not about a user, so not device-scoped.
+create table if not exists money_movements (
+  id uuid primary key default gen_random_uuid(),
+  kind text not null,                    -- cex_trade | cex_spike | dex_spike | whale_transfer
+  symbol text not null,
+  chain text not null,
+  side text not null,                    -- buy | sell | inflow | outflow | transfer
+  amount_usd numeric not null,
+  token_amount numeric,
+  tx_hash text not null,
+  from_address text,
+  to_address text,
+  source text not null,                  -- binance | dexscreener | helius | ethereum
+  detail jsonb,
+  ts timestamptz not null,
+  created_at timestamptz default now(),
+  unique (source, tx_hash)
+);
+create index if not exists money_movements_ts on money_movements (ts desc);
+create index if not exists money_movements_symbol_ts on money_movements (symbol, ts desc);
+
+alter table app_state       enable row level security;
+alter table signal_sources  enable row level security;
+alter table raw_signals     enable row level security;
+alter table ai_signals      enable row level security;
+alter table money_movements enable row level security;
+alter table dex_snapshots   enable row level security;
+alter table whale_flows     enable row level security;
+alter table whale_profiles  enable row level security;
+alter table kronos_calls    enable row level security;
+
+-- ── Columns the app writes that earlier versions of this file lacked ────────
+-- PostgREST rejects a whole insert when one column is unknown, so each of these
+-- was a feature that worked against the local JSON store and failed on Supabase.
+alter table watchlist add column if not exists address text;
+alter table watchlist add column if not exists pair_address text;
+alter table watchlist add column if not exists dex text;
+
+alter table orders add column if not exists amount numeric;
+alter table orders add column if not exists exchange_id text;
+alter table orders add column if not exists model_basis text;
+alter table orders add column if not exists signal_id uuid;
+alter table orders add column if not exists source_id uuid;
+create index if not exists orders_signal_idx on orders (signal_id) where signal_id is not null;
+
+alter table proposals add column if not exists token_mint text;
+alter table proposals add column if not exists chain text;
+
+alter table dex_snapshots add column if not exists address text;
+
+-- ── Databases created from the short-lived chat_id version of this file ─────
+do $$
+declare t text;
+begin
+  foreach t in array array['watchlist', 'orders', 'research_logs', 'device_settings', 'paper_calls'] loop
+    if exists (select 1 from information_schema.columns
+               where table_schema = 'public' and table_name = t and column_name = 'chat_id') then
+      execute format('update %I set device_id = chat_id where device_id is null', t);
+      execute format('alter table %I alter column chat_id drop not null', t);
+      execute format('alter table %I alter column device_id set not null', t);
+    end if;
+  end loop;
+end $$;
+
+create unique index if not exists device_settings_device_key on device_settings (device_id);
+
+-- The same ticker exists on several chains, so identity is chain + symbol.
+alter table watchlist drop constraint if exists watchlist_device_id_symbol_key;
+alter table watchlist drop constraint if exists watchlist_chat_id_symbol_key;
+create unique index if not exists watchlist_device_symbol_chain
+  on watchlist (device_id, symbol, coalesce(chain, ''));

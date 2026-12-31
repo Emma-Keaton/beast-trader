@@ -15,11 +15,13 @@ Unset, the app uses its local model tiers only. When enabled, the Kronos forecas
 
 ## Deploy
 
+Vercel and Supabase: follow [docs/vercel-supabase.md](docs/vercel-supabase.md).
+
 `render.yaml` provisions the backend on Render; run the same `supabase/schema.sql`, then set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `CMC_API_KEY` (optional) and the Kronos pair (optional).
 
 ## Test
 
 ```
-npm test        # backend suite (374 tests)
+npm test        # backend suite (402 tests)
 npm run lint    # oxlint
 ```
