@@ -1,9 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { coinKey, priceMove, strongest, worthTelling } from "../src/services/movers.js";
-import { performers } from "../src/services/performers.js";
 import { recentMovements } from "../src/services/marketflow.js";
-import { insertRows, updateWhere } from "../src/store.js";
+import { insertRows } from "../src/store.js";
 
 const NOW = Date.parse("2026-12-31T12:00:00Z");
 const move = (symbol, chain, change_24h, o = {}) => priceMove({ symbol, chain, address: chain === "cex" ? null : `${chain}-${symbol}`, pool: chain === "cex" ? undefined : `p-${symbol}`, price: 1, volume: 9e6, change_24h, ...o }, NOW);
@@ -47,16 +46,4 @@ test("one list of moves shows every kind, though transfers outnumber them all", 
   assert.ok(all.some((m) => m.kind === "dex_move"));
   assert.ok(all.filter((m) => m.kind === "whale_transfer").length <= 7);
   assert.ok((await recentMovements({ kind: "movers" })).every((m) => m.kind.endsWith("_move")));
-});
-
-test("top performers include chains the live sweep never asks about", async () => {
-  const ts = new Date().toISOString();
-  await insertRows("dex_snapshots", [
-    { symbol: "PGAS", chain: "polygon", address: "0x532f27101965dd16442E59d40670FaF5eBB142E4", pair_address: "0xp", price_usd: 2, price_change_1h: 1, price_change_24h: 33, liquidity_usd: 900_000, volume_usd: 1e6, ts },
-    { symbol: "THIN", chain: "polygon", address: "0x632f27101965dd16442E59d40670FaF5eBB142E4", pair_address: "0xq", price_usd: 2, price_change_1h: 1, price_change_24h: 99, liquidity_usd: 900, volume_usd: 1e6, ts },
-  ]);
-  const { onchain } = await performers("24h");
-  assert.ok(onchain.some((t) => t.symbol === "PGAS" && t.chain === "polygon"));
-  assert.ok(!onchain.some((t) => t.symbol === "THIN"));
-  await updateWhere("dex_snapshots", { chain: "polygon" }, { ts: "2020-01-01T00:00:00.000Z" }); // too old for any later test
 });

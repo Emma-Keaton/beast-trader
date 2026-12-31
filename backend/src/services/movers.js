@@ -19,7 +19,7 @@ const row = (r) => ({ token_amount: null, from_address: null, to_address: null, 
 /** A coin whose price ran far in a day, or in the last hour on-chain. Null when it did not. */
 export function priceMove(t, now = Date.now()) {
   const cex = t.chain === "cex";
-  if (isStable(t.symbol) || !(t.volume >= (cex ? 5_000_000 : 250_000))) return null;
+  if (isStable(t.symbol) || !(t.volume >= (cex ? 1_000_000 : 250_000))) return null;
   const hour = !cex && Math.abs(t.change_1h) >= 15;
   const pct = hour ? t.change_1h : t.change_24h;
   // Past 1000% it is nearly always a broken price or a trap.

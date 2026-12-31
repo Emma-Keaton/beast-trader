@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import { issueToken } from "../src/auth.js";
 import { choiceOf, performers, pickedCoins } from "../src/services/performers.js";
 import { runAutoExecutor } from "../src/services/autoexec.js";
-import { insertRow, putSettings } from "../src/store.js";
+import { insertRow, putSettings, insertRows } from "../src/store.js";
 
 const device = () => `perf-${crypto.randomUUID()}`;
 const json = (x) => new Response(JSON.stringify(x), { headers: { "content-type": "application/json" } });
@@ -77,4 +77,16 @@ test("only my coins, with none picked, buys nothing and says why", async () => {
   assert.match((await runAutoExecutor(d, { picks: [] })).reason, /not picked any/);
   await insertRow("watchlist", { device_id: d, symbol: "WIF", chain: "coingecko", trade: true });
   assert.equal((await runAutoExecutor(d, { picks: [] })).ran, true);
+});
+
+// Last in this file: the list above must not see these coins.
+test("top performers include chains the live sweep never asks about", async () => {
+  const ts = new Date().toISOString();
+  await insertRows("dex_snapshots", [
+    { symbol: "PGAS", chain: "polygon", address: "0x532f27101965dd16442E59d40670FaF5eBB142E4", pair_address: "0xp", price_usd: 2, price_change_1h: 1, price_change_24h: 33, liquidity_usd: 900_000, volume_usd: 1e6, ts },
+    { symbol: "THIN", chain: "polygon", address: "0x632f27101965dd16442E59d40670FaF5eBB142E4", pair_address: "0xq", price_usd: 2, price_change_1h: 1, price_change_24h: 99, liquidity_usd: 900, volume_usd: 1e6, ts },
+  ]);
+  const { onchain } = await performers("24h");
+  assert.ok(onchain.some((t) => t.symbol === "PGAS" && t.chain === "polygon"));
+  assert.ok(!onchain.some((t) => t.symbol === "THIN"));
 });
