@@ -1,78 +1,201 @@
-# Deploy checklist for beast-trader
-#
-# Two services (Render backend, Vercel frontend) and one database (Supabase).
-# The order matters: the database must exist and be migrated before the backend
-# starts, because a fresh Render instance with no tables fails every write.
+# Deploy on Supabase and Vercel
 
-## 1. Database — Supabase
+One backend (`backend/`), one web app (`frontend/`), one database. Everything
+here fits the free plans.
 
-Create a project, then run `supabase/schema.sql` in the SQL editor. It is
-idempotent (`create table if not exists` throughout), so running it twice is safe.
+Start in practice mode. `LIVE_TRADING_ENABLED` stays unset until you decide
+otherwise.
 
-It creates seven tables:
+## 1. Database
 
-| table | holds |
+1. Create a project at supabase.com. A Frankfurt region sits next to the backend.
+2. SQL Editor: paste and run `supabase/schema.sql`. It is safe to run again, and
+   it upgrades databases made with earlier versions.
+3. Project Settings > API: copy the project URL and the `service_role` key. That
+   key bypasses all row security. It belongs in the backend's settings only.
+
+## 2. Backend on Vercel
+
+Import the repository at vercel.com/new. Set **Root Directory** to `backend`,
+**Framework** to Other, **Node.js** to 22 or later. Environment variables:
+
+| Name | Value |
 |---|---|
-| `watchlist` | what the user is tracking |
-| `orders` | executed and simulated orders, the training set for orders |
-| `research_logs` | past research notes |
-| `device_settings` | credentials, mode, risk level, per device |
-| `paper_calls` | every prediction with its features and realised outcome |
-| `proposals` | assisted-mode trades awaiting a wallet signature |
-| `model_registry` | champion and challenger models, so learning survives restarts |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | from step 1 |
+| `JWT_SECRET` | 32+ random characters. Do not change it later: saved exchange keys are encrypted with it |
+| `CRON_SECRET` | 16+ random characters |
+| `CORS_ORIGINS` | the web app's address from step 3, e.g. `https://my-app.vercel.app` |
+| `TRADING_MODE` | `paper` |
 
-Take the service-role key from Project Settings -> API. **This key bypasses row
-level security — it belongs on the server only, never in the frontend and never in
-a git-tracked file.**
+Generate a secret with:
 
-## 2. Backend — Render
+    node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
-Create a Web Service from the repo, root directory `backend`.
+Telegram has its own variables, in step 5. These are optional:
 
-Build: `npm ci`
-Start: `npm start`
+| Name | What it adds |
+|---|---|
+| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | Reads tips written in ordinary sentences. Clear tips are read without it. For Groq the address is `https://api.groq.com/openai/v1` |
+| `COINGECKO_API_KEY` | A free Demo key (10,000 calls a month; the app uses at most about 4,500). Without it CoinGecko may refuse shared servers |
+| `HELIUS_API_KEY` | Large Solana wallet movements |
+| `CMC_API_KEY` | A second list of trending coins |
 
-Environment variables:
+Binance, OKX, Coinbase, Gate.io and Hyperliquid market data needs no key. CoinGecko's
+free plan asks for a visible credit, which the Big money page has, and does not include
+a commercial licence. If you charge for the app, use a paid plan.
 
-| variable | value | why |
+## 3. Web app on Vercel
+
+Import the same repository a second time. **Root Directory** `frontend`, one
+variable: `VITE_API_URL` = the backend's address, without a trailing slash. Then
+put this app's address into the backend's `CORS_ORIGINS` and redeploy the backend.
+
+## 4. Scheduler
+
+In the Supabase SQL editor, once, with your own values:
+
+    select vault.create_secret('https://YOUR-BACKEND.vercel.app', 'beast_backend_url');
+    select vault.create_secret('YOUR CRON_SECRET', 'beast_cron_secret');
+
+Then run `supabase/cron.sql`, and start the strategies straight away:
+
+    select beast_private.run_job('improve');
+
+It tests every strategy on past prices, which takes about a minute. Practice trading
+then runs by itself.
+
+**Upgrading?** Run `schema.sql` and `cron.sql` again before deploying the new code.
+
+## 5. The Telegram bot and Mini App
+
+People open the app from the bot, so this step is what launches it. The Mini App
+is the web app from step 3; Telegram signs people in, so there is no password.
+
+1. In BotFather, create a bot with `/newbot`, or use `/revoke` on an existing one
+   to get a fresh token.
+2. Add these to the **backend's** variables, then redeploy it:
+
+| Name | Value |
+|---|---|
+| `BOT_TOKEN` | from BotFather |
+| `TELEGRAM_WEBHOOK_SECRET` | 16+ random characters: letters, digits, `_` and `-` only |
+| `ADMIN_CHAT_IDS` | your own Telegram user id. Admins can use `/kill` |
+| `WEB_APP_URL` | only if the Mini App is not the first address in `CORS_ORIGINS` |
+| `PUBLIC_URL` | only if setup below reports it missing: the backend's address |
+
+3. After step 4, run this once in the Supabase SQL editor:
+
+        select beast_private.run_job('telegram-setup');
+
+   It connects the bot to the backend, lists its commands, and adds the **Open app**
+   button. To see the result (`"ok":true`, or which setting is missing):
+
+        select left(content::text, 300) from net._http_response order by id desc limit 1;
+
+4. Open the bot and send `/start`.
+
+Run step 3 again if either address changes. To also get a direct link such as
+`t.me/YourBot/app`, use `/newapp` in BotFather with the web app's address.
+
+## 6. Trading wallets for on-chain coins
+
+Optional. Without it, on-chain coins stay practice only and exchanges work as before.
+It covers Solana, Ethereum, Base, BNB Chain, Arbitrum, Polygon and Avalanche.
+
+Each user gets a separate wallet, made by Privy and owned by them. The backend may
+only swap in it. Privy's free plan has monthly user and signature limits; check them
+on privy.io before inviting many people.
+
+1. Create an account and an app at dashboard.privy.io.
+2. Under login methods, switch on **Email** and **Telegram**. Telegram asks for the
+   bot's name and token from step 5. Also switch on its seamless authentication, so
+   people inside Telegram are signed in without a prompt.
+3. Under allowed domains, add the web app's address, `https://web.telegram.org` and
+   `http://web.telegram.org`.
+4. On your own computer, in `backend/`, with the app id and secret from Privy's
+   settings page set as `PRIVY_APP_ID` and `PRIVY_APP_SECRET`:
+
+        npm run privy:setup
+
+   It creates the server's key and the two swap-only rules, and writes two files
+   that git ignores.
+5. Copy the six lines of `backend/.env.privy` into the backend's variables on Vercel
+   and redeploy.
+6. Move the key in `backend/privy-owner-secrets.txt` to a password manager and delete
+   the file. It is the only key that can change the rules. Never put it on Vercel.
+7. If the database was set up earlier, run `supabase/schema.sql` and `supabase/cron.sql`
+   again. The second adds the job that sells at stop losses and targets.
+
+Then open **Account > Trading wallet** in the app: it walks through creating, funding and connecting.
+Test with a few dollars on Solana or Base, including a withdrawal, before telling
+anyone else about it.
+
+Optional settings: `JUPITER_API_KEY` for higher Solana limits, and your own network
+connections such as `SOLANA_RPC_URL` and `BASE_RPC_URL`. The free public ones are used
+otherwise. Set `SOLANA_RPC_URL` before real trading: the public Solana connections
+sometimes refuse requests. Helius and similar services have free plans.
+
+Real orders also need `LIVE_TRADING_ENABLED=true`, and each user must pass the checks
+under **Account > Trading rules**. The AI only uses real money for a strategy marked Proven,
+and only for a user whose own practice trades made a profit.
+
+## 7. Check it
+
+- `https://YOUR-BACKEND.vercel.app/api/health` shows `"ok":true` and `"storage":"supabase"`.
+- After a few minutes **Discover > Big money** lists movements. Under "Where this comes from",
+  every source should have a green dot. An amber one is refusing this server, usually
+  because of its country; the others carry on without it.
+- **AI > Strategies** shows a result on past prices for each strategy.
+- The bottom of `supabase/cron.sql` has queries that show scheduler results.
+
+## What runs when
+
+| Job | Every | Does |
 |---|---|---|
-| `JWT_SECRET` | long random string | signs device tokens |
-| `SUPABASE_URL` | project URL | without it, the store is a local file |
-| `SUPABASE_SERVICE_ROLE_KEY` | service key | same |
-| `LIVE_TRADING_ENABLED` | `false` to start | keeps the kill switch closed |
-| `NETWORK` | `mainnet` | mainnet is the default; `testnet` points at a venue sandbox |
-| `POLL_INTERVAL_MS` | `30000` | 30s is safely inside free-tier rate limits |
-| `COLLECT_INTRADAY` | `true` | collects history for the traded venue |
+| signals | 1 min | reads followed channels and feeds, interprets, trades if allowed |
+| flow | 1 min | large trades on Binance, OKX, Coinbase and Gate.io, futures bets, volume bursts, whale transfers |
+| poll | 2 min | what the AI thinks of each coin people follow |
+| positions | 1 min | sells at the stop loss, target or time limit: practice, trading wallet and exchange |
+| dex | 10 min | trending pools on seven chains |
+| autoexec | 10 min | looks for strategy trades, then copies them to each user |
+| improve | 6 h | learns from finished trades, updates how much each source counts, tries out new versions |
+| daily | 08:00 UTC | sends each Telegram user their last 24 hours, if they traded |
+| prune | daily | keeps the database inside 500 MB |
 
-**`SUPABASE_URL` is not optional for real use.** Without it the store is
-`backend/data/store.json`, and Render's filesystem is ephemeral — the paper track
-record resets on every redeploy. The strategic horizon is 14 days, so a record that
-resets hourly cannot answer the question the app exists to answer.
+Messages in groups the bot belongs to arrive by webhook, so they are read at once
+instead of on the one-minute schedule.
 
-## 3. Frontend — Vercel
+How the AI learns from all this is in [how-it-works.md](how-it-works.md).
 
-Import the repo, root directory `frontend`. Framework preset: Vite.
+## Before real money
 
-Set `VITE_API_URL` to the Render backend URL. Nothing else; the API base URL is
-the only frontend configuration.
+- [ ] `/api/health` still shows the same record after a redeploy, so nothing is lost.
+- [ ] At least one strategy is marked Proven, from practice trades and not only past prices.
+- [ ] Exchange keys: spot trading only, **withdrawals off**, and limited to known servers if
+      the exchange allows it. Vercel's servers have no fixed address on the free plan.
+- [ ] The first order limit under **Account > Trading rules** is an amount you can lose.
+- [ ] `/kill on` and `/kill off` in the bot stop and resume trading.
+- [ ] Only then set `LIVE_TRADING_ENABLED=true` on the backend and redeploy.
 
-## 4. First run
+Any key that was ever pasted in a chat, a screenshot or a commit must be replaced first.
 
-1. Add a few symbols to the watchlist. The poller only records calls for symbols
-   it is tracking, and without settled calls the retrainer has nothing to train on.
-2. Leave the mode on Practice. Confirm `/api/paper` fills up and
-   `/api/improvement` reports progress toward `MIN_ROWS`.
-3. Wait for real settled calls at the **14-day** horizon. Tuning anything before
-   then is fitting noise.
-4. Only after that, look at whether the model beats the equal-weight benchmark.
+## If something is wrong
 
-## 5. Before enabling real money
+| What you see | Cause |
+|---|---|
+| The app loads but every request fails | `VITE_API_URL` is missing on the web app, or its address is not in `CORS_ORIGINS` |
+| The backend refuses to start or to answer | A required variable is missing. Its log names it |
+| `"storage"` is not `supabase` | One of the two `SUPABASE_` values is missing or cut short |
+| `column ... does not exist` | Run `supabase/schema.sql` again |
+| Nothing updates by itself | The scheduler: check step 4, and that `CRON_SECRET` is the same in both places |
+| Saved exchange keys stopped working | `JWT_SECRET` was changed. Enter the keys again |
+| A deployment named `telegram-bot` or `vercel-worker` | Projects from an earlier design. Delete them in Vercel; the backend does their work |
 
-- [ ] Supabase configured and verified (restart the backend and confirm the
-      record survives)
-- [ ] A model has passed the promotion gate on settled live calls — not on backtest
-- [ ] `liveReadiness` returns every check green
-- [ ] You have read the app's own research: the current strategy returns the same
-      as holding every asset, and the trained model sits at 48-55%
-- [ ] The risk slider is somewhere you have actually thought about
-- [ ] Only trading capital is in the connected account
+## Other ways to run it
+
+**Render instead of Vercel** for the backend: `render.yaml` sets it up. The free plan sleeps
+after 15 minutes without visitors; the scheduler in step 4 keeps it awake.
+
+**Kronos forecasts**, optional: deploy the separate `modal-kronos` project and set
+`KRONOS_SERVICE_URL` and `KRONOS_API_KEY`. If it fails or takes over 15 seconds, the built-in
+models answer instead.

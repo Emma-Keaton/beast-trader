@@ -1,27 +1,51 @@
-# Beast‑Trader
+# Beast Trader
 
-A lightweight, device‑centric crypto trader using Needle for research, WalletConnect for authentication, and Supabase for data persistence.
+A crypto trading assistant that opens inside Telegram. It watches the big money, reads
+trading tips, and tests its own strategies on practice money before any real order.
 
-## Kronos sidecar (optional)
+It starts in practice mode. No strategy here is known to make money: read
+[docs/research.md](docs/research.md) before changing that.
 
-Predictions can optionally come from the Kronos foundation model served on Modal, deployed from `E:\Projects\modal-kronos` (see its README). Enable by setting in `.env` and the Render env vars:
+## What it does
+
+- **Discover**: coins that are moving, coins you follow, and large trades and wallet
+  movements from exchanges and blockchains.
+- **AI**: five strategies that trade on paper, learn from the results and replace themselves
+  only with something better. It also turns tips from Telegram channels and feeds into orders.
+- **Trades**: what is open and what is finished, in practice and with real money.
+- **Account**: exchange keys, a trading wallet for on-chain coins, limits and help.
+
+## How it is built
+
+| Part | Folder | Runs on |
+|---|---|---|
+| Web app, opened from the bot | `frontend/` (React, Vite) | Vercel |
+| Backend and Telegram bot | `backend/` (Node.js, Express) | Vercel |
+| Database and scheduler | `supabase/` | Supabase |
+
+## Run it on your computer
+
+Needs Node.js 22 or later.
 
 ```
-KRONOS_SERVICE_URL=https://<workspace>--modal-kronos--web-<hash>.modal.run
-KRONOS_API_KEY=<secret>
+npm install
+npm run build                  # installs both parts and builds the web app
+cp .env.example backend/.env   # every setting is explained inside
+npm run dev                    # starts both
 ```
 
-Unset, the app uses its local model tiers only. When enabled, the Kronos forecast runs first; on error or timeout (15 s) the local logistic model and rules tiers take over. Every Kronos call is logged to the `kronos_calls` Supabase table for later fine-tuning and ranking. Run `supabase/schema.sql` once in the Supabase SQL editor to create the table (safe to re-run).
-
-## Deploy
-
-Vercel and Supabase: follow [docs/vercel-supabase.md](docs/vercel-supabase.md).
-
-`render.yaml` provisions the backend on Render; run the same `supabase/schema.sql`, then set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `CMC_API_KEY` (optional) and the Kronos pair (optional).
-
-## Test
+Without Supabase settings, data is kept in a local file. Leave `LIVE_TRADING_ENABLED` unset.
 
 ```
-npm test        # backend suite (402 tests)
-npm run lint    # oxlint
+npm test        # backend tests
+npm run lint
 ```
+
+## Documents
+
+| | |
+|---|---|
+| [docs/deploy.md](docs/deploy.md) | Put it online, step by step |
+| [docs/how-it-works.md](docs/how-it-works.md) | Where data comes from, how trades are decided, how the AI learns, safety, design |
+| [docs/research.md](docs/research.md) | What was tested and what it showed |
+| [todo.md](todo.md) | What is left |

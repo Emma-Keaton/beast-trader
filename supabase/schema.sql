@@ -43,7 +43,7 @@
 -- screenshot. Rotate it in Project Settings -> API if that ever happens.
 --
 -- Rows are scoped by `device_id`, which the backend binds to a signed device
--- JWT. That is the authorisation model; see docs/deploy.md.
+-- JWT. That is the authorisation model; see docs/how-it-works.md.
 create table if not exists watchlist (
   id uuid primary key default gen_random_uuid(),
   device_id text not null,
