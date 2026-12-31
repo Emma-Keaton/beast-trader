@@ -200,16 +200,30 @@ if it did not exist.
 
 Keys and wallet details are never shown. Opening real-money trading stays a server setting.
 
-## The practice balance
+## Practice and real money
+
+Both take the same route: the same trading rules, the same choice of being asked first,
+the same safety check on on-chain coins, and only coins Beast bought can be sold. The last
+step differs. Real money sends an order; practice records a pretend one at the real price
+and takes off the usual costs when it ends.
+
+Three things apply to real money only: a connected exchange or wallet, a strategy or tip
+source with a proven record (practice is where they earn it), and the wallet's daily limit.
+
+Every screen says which money it shows, and red always means real. Whether Beast asks first
+is kept separately for each. A practice tap or suggestion can never place a real order, even
+if the person has switched since the screen was opened.
+
+### The practice balance
 
 Everybody starts with $1,000 of pretend money and can choose from $100 to $100,000 on the
-Home page. A trade uses up part of it, and nothing is bought once it runs out. Exchange
-trades grow with a balance above $1,000; on-chain trades don't, because a pool could not
-fill a large one at the price shown. No automatic trade uses more than a fifth of the balance.
+Home page. A trade uses up part of it, and nothing is bought once it runs out. The trading
+rules grow with a balance above $1,000, except for on-chain coins, because a pool could not
+fill a large trade at the price shown. No trade uses more than a fifth of the balance.
 
 Choosing a new balance sells the open practice trades and starts the profit from zero.
 Finished trades are kept and still count toward unlocking real money, so losses can't be
-wiped away. Profits are after the same costs a real trade would pay.
+wiped away.
 
 ## Signing in
 

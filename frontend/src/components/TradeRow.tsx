@@ -15,7 +15,7 @@ export function TradeRow({ order: o, action, now }: { order: Order; action?: Rea
     <div className="flex items-center justify-between gap-3 px-4 py-3">
       <div className="min-w-0 text-sm">
         <p className="font-semibold">
-          {o.side === "SELL" ? "Sold" : "Bought"} {o.symbol} <span className="font-normal text-slate-500 dark:text-slate-400">for {amount(o.notional_usd)}{o.mode === "live" ? ", real money" : ""}</span>
+          {o.side === "SELL" ? "Sold" : "Bought"} {o.symbol} <span className="font-normal text-slate-500 dark:text-slate-400">for {amount(o.notional_usd)}, {o.mode === "live" ? <span className="font-semibold text-red-700 dark:text-red-300">real money</span> : "practice"}</span>
         </p>
         <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
           {why(o)}, {new Date(o.created_at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}

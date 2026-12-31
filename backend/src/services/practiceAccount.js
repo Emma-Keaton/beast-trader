@@ -29,6 +29,12 @@ export async function practiceCash(deviceId, settings) {
 }
 
 /**
+ * How much bigger than the usual limits a practice account's are. Never grows
+ * past a limit the person set by hand.
+ */
+export const practiceScale = (settings) => (settings?.own_max_order_usd == null ? Math.max(1, startOf(settings) / PRACTICE.start) : 1);
+
+/**
  * The most one practice trade may use. It grows with the balance, so a large one
  * is worth having, and is at most a fifth of it, so a small one is not spent at once.
  * On-chain trades don't grow: a pool could never fill a big one at the price shown.
@@ -36,18 +42,17 @@ export async function practiceCash(deviceId, settings) {
 export function practiceCap(capUsd, settings, onchain) {
   const start = startOf(settings);
   const base = Math.min(capUsd, config.maxOrderUsd);
-  const grows = !onchain && settings?.own_max_order_usd == null;
-  return Math.min(grows ? base * Math.max(1, start / PRACTICE.start) : base, Math.max(10, start / 5));
+  return Math.min(onchain ? base : base * practiceScale(settings), Math.max(10, start / 5));
 }
 
 /** What each open trade would make or lose if it ended now, after costs. */
-function valueOf(o, price) {
+export function valueOf(o, price) {
   const move = (o.side === "BUY" ? 1 : -1) * (price / Number(o.filled_price ?? o.limit_price) - 1) - costOf(o.venue);
-  return { id: o.id, price, pnl_usd: money(Number(o.notional_usd) * move), pnl_pct: Number(move.toFixed(6)) };
+  return { id: o.id, symbol: o.symbol, price, pnl_usd: money(Number(o.notional_usd) * move), pnl_pct: Number(move.toFixed(6)) };
 }
 
 /** Each coin is priced once, however many trades hold it. */
-async function priced(orders, priceOf) {
+export async function priced(orders, priceOf) {
   const prices = new Map();
   for (const o of orders) {
     const key = `${o.venue}:${o.chain}:${o.token_mint ?? o.symbol}`;

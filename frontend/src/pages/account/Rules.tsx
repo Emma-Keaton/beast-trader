@@ -97,15 +97,16 @@ export default function Rules() {
 
           <Card className="p-5">
             <Choice
-              legend="With real money, who decides?"
-              value={s.trade_authority ?? "approve"}
+              legend={live ? "With real money, who decides?" : "With practice money, who decides?"}
+              value={(live ? s.trade_authority : s.practice_authority) ?? (live ? "approve" : "auto")}
               disabled={busy}
-              onChange={(v) => void run(async () => setS(await api.saveSettings({ trade_authority: v })))}
+              onChange={(v) => void run(async () => setS(await api.saveSettings(live ? { trade_authority: v } : { practice_authority: v })))}
               options={[
                 { value: "approve", title: "Ask me first", hint: "You confirm every purchase. A good way to start." },
                 { value: "auto", title: "Trade by itself", hint: "Beast buys and sells alone, inside your limits." },
               ]}
             />
+            {!live && <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">This is for practice only. You choose again when you switch to real money{s.trade_authority === "auto" ? ", where Beast is set to trade by itself" : ", which starts with Ask me first"}.</p>}
             <Help topic="live" label="Compare these" />
           </Card>
 
@@ -122,6 +123,7 @@ export default function Rules() {
                 ["Only acts when this sure", `${Math.round(risk.profile.minConfidence * 100)}%`],
               ].map(([k, v]) => <div key={k}><dt className="text-xs text-slate-500 dark:text-slate-400">{k}</dt><dd className="tnum font-semibold">{v}</dd></div>)}
             </dl>
+            {!live && <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">Practice follows these too. With a practice balance above $1,000, the amounts grow with it.</p>}
             {risk.profile.sector === "aggressive" && <p className="mt-3 text-sm text-red-700 dark:text-red-300">Most people lose money at this level. It doesn't make Beast smarter, it only puts more at stake.</p>}
             {!risk.chosen && <button type="button" className="btn-secondary mt-4" disabled={busy} onClick={saveRisk}>Use these limits</button>}
           </Card>

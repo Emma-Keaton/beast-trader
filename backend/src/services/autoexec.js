@@ -19,7 +19,7 @@ import { sizeFor } from "./evidence.js";
 import { followed, freshPicks } from "./lab.js";
 import { choiceOf } from "./performers.js";
 import { checkPrerequisites, liveReadiness } from "./gate.js";
-import { planOrder, executeOrder, liveRisk } from "./executor.js";
+import { planOrder, executeOrder, riskOf } from "./executor.js";
 import { alertOrder, alertProposal } from "./tradealerts.js";
 import { findRows, getSettings, insertRow } from "../store.js";
 import { PROPOSAL_STATUS, buildProposal, isLive } from "./assisted.js";
@@ -102,19 +102,20 @@ export async function considerPick({ deviceId, pick, settings, snapshotFn = mark
   if (!plan || plan.notional_usd < 5) return { action: "skipped", reasons: ["position too small to be worth the fee"] };
   Object.assign(plan, { strategy: pick.strategy, lab_trade_id: pick.id, probability: pick.probability, features: pick.features, due_at: pick.due_at });
 
-  // Practice obeys the same number of open trades live trading would.
+  // Practice obeys the same number of open trades as real money.
   const open = (await Promise.all(["filled_paper", "filled_live"].map((status) => findRows("orders", { device_id: deviceId, status, mode }, { limit: 100 })))).flat();
-  if (open.length >= risk.maxOpenPositions + (mode === "paper" ? PRACTICE_EXTRA_POSITIONS : 0)) return { action: "skipped", reasons: ["you already have as many open trades as your risk setting allows"] };
+  if (open.length >= risk.maxOpenPositions) return { action: "skipped", reasons: ["you already have as many open trades as your risk setting allows"] };
 
   if (mode === "paper" && (await practiceCash(deviceId, settings)) < PRACTICE.minTrade) return { action: "skipped", reasons: ["all your practice money is in open trades"] };
 
-  if (mode === "live") {
+  const asks = capabilities(settings).asksFirst;
+  if (mode === "live" || asks) {
     const asked = await findRows("proposals", { device_id: deviceId, symbol: plan.symbol }, { limit: 20 });
-    const skip = asked.some((p) => isLive(p) && p.chain === plan.chain)
+    const skip = asked.some((p) => isLive(p) && p.chain === plan.chain && (p.plan?.mode ?? "live") === mode)
       ? "this trade is already waiting for you"
-      : asked.some((p) => p.status === PROPOSAL_STATUS.DECLINED && p.plan?.lab_trade_id === pick.id)
+      : asked.some((p) => p.status === PROPOSAL_STATUS.DECLINED && p.plan?.lab_trade_id === pick.id && (p.plan.mode ?? "live") === mode)
         ? "you already said no to this trade"
-        : await skipReason(deviceId, plan);
+        : mode === "live" ? await skipReason(deviceId, plan) : null;
     if (skip) return { action: "skipped", reasons: [skip], quiet: true };
   }
 
@@ -127,15 +128,17 @@ export async function considerPick({ deviceId, pick, settings, snapshotFn = mark
     exchangeId: settings?.exchange_id ?? config.exchangeId,
     modelBasis: "strategy",
     strategy: pick.strategy,
+    // The person decides on a trade they are asked about, as when they confirm it.
+    confidence: asks ? undefined : pick.probability,
     venue: plan.venue,
     chain: plan.chain,
     breakerOverride: breaker,
     // Checked before asking, so nobody is asked to confirm a trade that would then be refused.
-    ...(mode === "live" ? await liveRisk(deviceId) : {}),
+    ...(await riskOf(deviceId, mode)),
   });
   if (!gate.allowed) return { action: "refused", reasons: gate.failures.map((f) => f.detail), notional_usd: plan.notional_usd };
 
-  if (mode === "live" && capabilities(settings).isAssisted) {
+  if (asks) {
     const proposal = buildProposal({ ...plan, device_id: deviceId, amount: plan.qty }, {
       probUp: pick.probability,
       confidence: pick.probability,
@@ -154,8 +157,6 @@ export async function considerPick({ deviceId, pick, settings, snapshotFn = mark
   return { action: placed ? "traded" : "refused", reasons: placed ? [] : [order.note], order, side: plan.side, notional_usd: plan.notional_usd, liquidity_usd: snapshot.liquidity_usd, mode };
 }
 
-/** Practice can hold a few more trades at once, so it gathers evidence sooner. */
-const PRACTICE_EXTRA_POSITIONS = 5;
 const orderChain = (pick) => (pick.chain === "cex" ? "binance" : pick.chain);
 
 /** Copy the lab's fresh picks into one user's account, on paper or live. */

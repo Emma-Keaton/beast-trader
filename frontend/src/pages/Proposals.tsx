@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useToast } from "../components/Toast";
 import { Help } from "../components/Guide";
+import { MoneyTag } from "../components/Money";
 import { PageHead } from "../components/Section";
 import { Card, ConfirmModal, Empty, SkeletonRows, cx } from "../components/ui";
 import { api, type Proposal, type WalletView } from "../lib/api";
@@ -17,6 +18,7 @@ export default function ProposalsPage() {
   const { refresh } = useAppState();
   const [rows, setRows] = useState<Proposal[] | null>(null);
   const [mode, setMode] = useState("");
+  const [asks, setAsks] = useState(true);
   const [wallet, setWallet] = useState<WalletView | null>(null);
   const [ask, setAsk] = useState<{ kind: "confirm" | "decline"; p: Proposal } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -26,6 +28,7 @@ export default function ProposalsPage() {
     api.proposals().then((r) => {
       setRows(r.proposals ?? []);
       setMode(r.mode ?? "");
+      setAsks(r.asks);
       notifyNewProposals(r.proposals ?? []);
     }).catch(() => setRows((old) => old ?? []));
   }, []);
@@ -74,22 +77,22 @@ export default function ProposalsPage() {
       {rows.length === 0 ? (
         <Empty
           title="Nothing to confirm"
-          hint={mode.startsWith("Practice") ? "Practice mode places its own pretend trades. Suggestions appear here once you use real money and choose to confirm each trade." : "The app only suggests a trade when it looks worth more than it costs, so quiet spells are normal."}
+          hint={!asks ? "Beast places trades by itself. To be asked first, change who decides under Account, Trading rules." : "The app only suggests a trade when it looks worth more than it costs, so quiet spells are normal."}
         />
       ) : (
         <ul className="space-y-3">
           {rows.map((p) => {
             const r = p.rationale;
             const thin = r.edge_after_cost != null && r.edge_after_cost < 0.005;
-            const needsWallet = onChain(p) && wallet && !wallet.connected;
+            const needsWallet = p.mode === "live" && onChain(p) && wallet && !wallet.connected;
             return (
               <li key={p.id}>
                 <Card className="p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <p className="font-display text-lg font-bold">{verb(p)} {p.symbol}</p>
+                      <p className="flex flex-wrap items-center gap-2 font-display text-lg font-bold">{verb(p)} {p.symbol} <MoneyTag live={p.mode === "live"} /></p>
                       <p className="muted-caption">
-                        {p.notional_usd != null ? `$${fmtUsd(Number(p.notional_usd))} at about $${fmtUsd(Number(p.limit_price))}` : ""} {onChain(p) ? `on ${chainName(p.chain)}` : "on your exchange"}
+                        {p.notional_usd != null ? `$${fmtUsd(Number(p.notional_usd))} at about $${fmtUsd(Number(p.limit_price))}` : ""} {onChain(p) ? `on ${chainName(p.chain)}` : p.mode === "live" ? "on your exchange" : "at the exchange price"}
                       </p>
                     </div>
                     <span className="muted-caption shrink-0 text-xs">Until {new Date(p.expires_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
@@ -121,11 +124,13 @@ export default function ProposalsPage() {
 
       <ConfirmModal
         open={Boolean(ask)}
-        title={ask ? (ask.kind === "confirm" ? `${verb(ask.p)} ${ask.p.symbol} with real money?` : `Decline ${ask.p.symbol}?`) : ""}
+        title={ask ? (ask.kind === "confirm" ? `${verb(ask.p)} ${ask.p.symbol} with ${ask.p.mode === "live" ? "real" : "practice"} money?` : `Decline ${ask.p.symbol}?`) : ""}
         body={
           ask?.kind === "confirm" ? (
             <>
-              <p>{verb(ask.p)} {ask.p.notional_usd != null && `$${fmtUsd(Number(ask.p.notional_usd))} of `}{ask.p.symbol} {onChain(ask.p) ? `from your trading wallet on ${chainName(ask.p.chain)}` : "on your exchange"}. You can lose this money.</p>
+              {ask.p.mode === "live" ? (
+                <p>{verb(ask.p)} {ask.p.notional_usd != null && `$${fmtUsd(Number(ask.p.notional_usd))} of `}{ask.p.symbol} {onChain(ask.p) ? `from your trading wallet on ${chainName(ask.p.chain)}` : "on your exchange"}. You can lose this money.</p>
+              ) : <p>This uses {ask.p.notional_usd != null ? `$${fmtUsd(Number(ask.p.notional_usd))} of ` : ""}your practice money. No real order is sent.</p>}
               <p>The app checks the price again first and stops if it has moved more than 2%. It can take a minute.</p>
             </>
           ) : (

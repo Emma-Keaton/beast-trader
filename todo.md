@@ -3,7 +3,6 @@
 ## To go live in practice mode
 
 - [ ] Replace the bot token, worker key and Turso token used by the earlier version
-- [ ] Send `/id` to the bot and put the number in `ADMIN_CHAT_IDS`, which opens the admin area
 - [ ] See whether OKX, Coinbase and Binance answer from Vercel's servers (step 7)
 
 ## Before real money

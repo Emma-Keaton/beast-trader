@@ -28,18 +28,25 @@ const usdOf = (chain, raw) => Number(fromRaw(raw, CHAINS[chain].usdcDecimals).to
 const liveOrders = (where) => everyRow("orders", { ...LIVE, ...where });
 const statusOf = { filled: "filled_live", failed: "live_failed", unknown: "submitted_live" };
 
-/** Why this order cannot be sent, before anything is spent. */
-export function onchainProblem(plan, settings) {
+/** Why this coin can't be traded, with either kind of money. */
+export function coinIssue(plan) {
   const c = chainOf(plan.chain);
   if (!c) return `${plan.chain} is not a supported trading chain`;
-  if (config.network !== "mainnet") return "on-chain trading only works on the main network";
   if (!isTokenAddress(plan.chain, plan.token_mint)) return "this coin has no contract address, so it cannot be traded safely";
   if (sameAddress(plan.chain, plan.token_mint, c.usdc)) return "USDC is what trades are paid with";
+  return null;
+}
+
+/** Why this order cannot be sent, before anything is spent. */
+export function onchainProblem(plan, settings) {
+  if (config.network !== "mainnet") return "on-chain trading only works on the main network";
+  const issue = coinIssue(plan);
+  if (issue) return issue;
   if (!walletFor(settings, plan.chain)) return "set up your trading wallet to trade on-chain coins";
   return null;
 }
 
-const sameCoin = (o, plan) => o.side === "BUY" && o.chain === plan.chain && sameAddress(plan.chain, o.token_mint, plan.token_mint);
+export const sameCoin = (o, plan) => o.side === "BUY" && o.chain === plan.chain && sameAddress(plan.chain, o.token_mint, plan.token_mint);
 
 /** Why an unattended trade is pointless: already held, or nothing to sell. Null means go ahead. */
 export async function skipReason(deviceId, plan) {

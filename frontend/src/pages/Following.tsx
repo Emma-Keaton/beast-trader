@@ -5,6 +5,7 @@ import { api, type SignalLog, type WatchlistItem } from "../lib/api";
 import { useCurrency } from "../lib/CurrencyContext";
 import { tradeFailed } from "../lib/format";
 import { useAppState } from "../lib/state";
+import { BuyModal, usePortfolio, type Buyable } from "../components/Money";
 import { PageHead, Switch, Tabs } from "../components/Section";
 import { useToast } from "../components/Toast";
 import { Card, ChainBadge, ConfirmModal, DeltaPill, Empty, SignalChip, SkeletonRows } from "../components/ui";
@@ -25,6 +26,8 @@ export default function Following() {
   const toast = useToast();
   const { fmt } = useCurrency();
   const { mode } = useAppState();
+  const { account, load: reprice } = usePortfolio();
+  const [buying, setBuying] = useState<Buyable | null>(null);
   const [items, setItems] = useState<WatchlistItem[] | null>(null);
   const [notes, setNotes] = useState<Record<string, SignalLog>>({});
   const [onlyMine, setOnlyMine] = useState<boolean | null>(null);
@@ -102,18 +105,19 @@ export default function Following() {
     }
   }
 
-  async function trade(s: SignalLog) {
+  async function sell(s: SignalLog) {
+    if (!mode) return;
     setBusy(s.id);
     try {
-      const o = await api.execute(s.token, s.signal, s.data_json?.token?.chain, s.data_json?.token?.address);
-      const what = `${o.mode === "live" ? "Real" : "Practice"} ${o.side === "BUY" ? "purchase" : "sale"}`;
-      if (tradeFailed(o)) toast("error", `${what} not placed: ${o.note ?? "please try again"}`);
-      else toast("success", `${what} of ${s.token} placed. See it under Trades.`);
+      const o = await api.execute({ symbol: s.token, signal: "SHORT", mode, chain: s.data_json?.token?.chain, address: s.data_json?.token?.address });
+      if (tradeFailed(o) || o.note?.startsWith("could not")) toast("error", `Not sold: ${o.note ?? "please try again"}`);
+      else toast("success", `${s.token} sold. See it under Trades.`);
     } catch (e) {
       toast("error", (e as Error).message);
     } finally {
       setBusy("");
       setAsk(null);
+      void reprice();
     }
   }
 
@@ -165,8 +169,10 @@ export default function Following() {
                     <Switch title="Let Beast trade it" hint={it.trade ? "Beast buys when a strategy sees a good moment." : "Beast only watches it."} checked={Boolean(it.trade)} disabled={busy === `${it.chain ?? ""}:${it.symbol}`} onChange={(on) => void choose(it, on)} />
                   </div>
                   <div className="mt-2 flex items-center justify-between gap-2">
-                    {log && log.signal !== "HOLD" ? (
-                      <button type="button" className="btn-primary !px-4" disabled={busy === log.id} onClick={() => (mode === "live" ? setAsk(log) : void trade(log))}>{mode === "live" ? "Trade this" : "Practice this trade"}</button>
+                    {log?.signal === "SHORT" && account?.open.some((o) => o.symbol === it.symbol) ? (
+                      <button type="button" className="btn-secondary !px-4" disabled={busy === log.id} onClick={() => setAsk(log)}>Sell yours</button>
+                    ) : log?.signal === "LONG" ? (
+                      <button type="button" className="btn-primary !px-4" onClick={() => setBuying({ symbol: it.symbol, chain: log.data_json?.token?.chain ?? it.chain, address: log.data_json?.token?.address, source: it.source, price_usd: note?.market?.price_usd ?? it.price_usd })}>{mode === "live" ? "Buy, real money" : "Buy now"}</button>
                     ) : <span />}
                     <button type="button" aria-label={`Stop following ${it.symbol}`} onClick={() => void remove(it)} className="grid h-10 w-10 place-items-center rounded-full text-slate-500 hover:bg-red-500/10 hover:text-bear dark:text-slate-400"><Trash2 size={16} /></button>
                   </div>
@@ -177,15 +183,17 @@ export default function Following() {
         </ul>
         </>
       )}
+      {buying && <BuyModal token={buying} onClose={() => { setBuying(null); void reprice(); }} />}
       <ConfirmModal
         open={Boolean(ask)}
-        title={`${ask?.signal === "SHORT" ? "Sell" : "Buy"} ${ask?.token} with real money?`}
-        body={<p>This places a real order now, inside the limits you set under Trading rules. You can lose this money.</p>}
-        confirmLabel="Place the order"
-        destructive
+        title={`Sell your ${ask?.token} now?`}
+        body={<p>{mode === "live" ? "This sells the real coins Beast bought for you, at the current price. It can't be undone." : "This sells your practice coins at the current price."}</p>}
+        confirmLabel="Sell now"
+        cancelLabel="Keep it"
+        destructive={mode === "live"}
         busy={Boolean(busy)}
         onCancel={() => setAsk(null)}
-        onConfirm={() => ask && void trade(ask)}
+        onConfirm={() => ask && void sell(ask)}
       />
     </div>
   );

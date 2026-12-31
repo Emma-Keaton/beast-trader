@@ -246,10 +246,13 @@ test("the lab builds strategies, opens practice trades, closes them and keeps sc
   forget();
   assert.ok((await freshPicks()).some((t) => t.id === pick.id));
 
-  // A user copies it, once, on paper.
+  // A user copies it, once, on paper. "Only acts when this sure" holds in practice too.
   const d = device();
   await putSettings(d, { risk_level: 50 });
   const snapshotFn = async () => ({ symbol: "SOL", chain: "binance", source: "binance", price_usd: pick.entry_price });
+  const unsure = await considerPick({ deviceId: d, pick: { ...pick, probability: 0.3 }, settings: await getSettings(d), snapshotFn });
+  assert.match(unsure.reasons[0], /below your risk setting/);
+  pick.probability = 0.6;
   const r = await considerPick({ deviceId: d, pick, settings: await getSettings(d), snapshotFn });
   assert.equal(r.action, "traded", r.reasons?.join());
   assert.equal(r.order.status, "filled_paper");

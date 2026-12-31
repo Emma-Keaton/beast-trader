@@ -45,5 +45,5 @@ export async function alertTrouble(deviceId, o) {
 }
 
 export async function alertProposal(deviceId, p) {
-  await alert(deviceId, `✍️ <b>A trade is waiting for you</b>\n${esc(p.side)} <b>${esc(p.symbol)}</b> · ${usd(p.notional_usd)}\nIt expires in about 15 minutes.`, openApp("Review it", "/trades"));
+  await alert(deviceId, `✍️ <b>A trade is waiting for you</b>\n${esc(p.side)} <b>${esc(p.symbol)}</b> · ${usd(p.notional_usd)} of ${p.plan?.mode === "paper" ? "practice" : "REAL"} money\nIt expires in about 15 minutes.`, openApp("Review it", "/trades"));
 }

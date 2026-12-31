@@ -5,7 +5,7 @@ import { useAppState } from "../lib/state";
 import { useCurrency } from "../lib/CurrencyContext";
 import { fmtSigned, isOpen, tradeFailed } from "../lib/format";
 import { useToast } from "../components/Toast";
-import { pnlTone, usePractice } from "../components/PracticeAccount";
+import { MoneyTag, pnlTone, usePortfolio } from "../components/Money";
 import { TradeRow } from "../components/TradeRow";
 import { PageHead, Tabs } from "../components/Section";
 import { Card, ConfirmModal, Empty, SkeletonRows } from "../components/ui";
@@ -39,7 +39,7 @@ export function OpenTrades() {
   const { trades, failed, load } = useTrades();
   const { mode } = useAppState();
   const { amount } = useCurrency();
-  const { account, load: reprice } = usePractice(mode === "paper");
+  const { account, load: reprice } = usePortfolio();
   const [ask, setAsk] = useState<Order | null>(null);
   const [busy, setBusy] = useState(false);
   const open = (trades ?? []).filter(isOpen);
@@ -68,14 +68,18 @@ export function OpenTrades() {
       {!trades ? (failed ? null : <SkeletonRows n={3} h="h-16" />) : open.length === 0 ? (
         <Empty title="No open trades" hint="Beast buys when a strategy sees a good moment. You can also buy a coin yourself from Discover." />
       ) : (
-        <Card className="divide-y divide-slate-200 dark:divide-slate-800">
-          {account && account.open.length > 0 && (
-            <p className="flex justify-between gap-3 px-4 py-3 text-sm font-semibold"><span>If you sold everything now</span><span className={`tnum font-mono ${pnlTone(account.open_usd)}`}>{fmtSigned(account.open_usd, amount)}</span></p>
-          )}
-          {open.map((o) => (
+        // The money in use comes first. The other kind can still have trades left to finish.
+        [mode === "live", mode !== "live"].map((live) => ({ live, rows: open.filter((o) => (o.mode === "live") === live) })).filter((g) => g.rows.length).map(({ live, rows }) => (
+        <Card key={String(live)} className={live ? "divide-y divide-slate-200 !border-red-600/70 dark:divide-slate-800" : "divide-y divide-slate-200 dark:divide-slate-800"}>
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm font-semibold">
+            <MoneyTag live={live} />
+            {account && (account.mode === "live") === live && account.open.length > 0 && <p>If you sold it all now <span className={`tnum ml-1 font-mono ${pnlTone(account.open_usd)}`}>{fmtSigned(account.open_usd, amount)}</span></p>}
+          </div>
+          {rows.map((o) => (
             <TradeRow key={o.id} order={o} now={account?.open.find((x) => x.id === o.id)} action={o.status === "filled_paper" || o.status === "filled_live" ? <button type="button" className="btn-secondary shrink-0 !px-4" onClick={() => setAsk(o)}>{o.side === "SELL" ? "End now" : "Sell now"}</button> : undefined} />
           ))}
         </Card>
+        ))
       )}
       <ConfirmModal
         open={Boolean(ask)}

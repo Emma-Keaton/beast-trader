@@ -2,25 +2,22 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronRight } from "lucide-react";
 import { api, type Order, type StrategyReport } from "../lib/api";
-import { useCurrency } from "../lib/CurrencyContext";
-import { fmtSigned, isOpen } from "../lib/format";
+import { isOpen } from "../lib/format";
 import { useAppState } from "../lib/state";
 import { SetupChecklist, TourCard } from "../components/Onboarding";
 import { PracticeProgress } from "../components/Practice";
-import { PracticeCard, usePractice } from "../components/PracticeAccount";
+import { MoneyCard, usePortfolio } from "../components/Money";
 import { PageHead } from "../components/Section";
 import { TradeRow } from "../components/TradeRow";
 import { Card, Empty, SkeletonRows } from "../components/ui";
 
 export default function Home() {
   const { pending, mode } = useAppState();
-  const { amount } = useCurrency();
   const [trades, setTrades] = useState<Order[] | null>(null);
   const [report, setReport] = useState<StrategyReport | null>(null);
   const [failed, setFailed] = useState(false);
   const [picks, setPicks] = useState<number | null>(null);
-  const practising = mode === "paper";
-  const { account, setAccount } = usePractice(practising);
+  const { account, setAccount } = usePortfolio();
 
   useEffect(() => {
     const load = () =>
@@ -33,8 +30,6 @@ export default function Home() {
   const live = mode === "live";
   const mine = (trades ?? []).filter((o) => (o.mode === "live") === live);
   const open = mine.filter(isOpen);
-  const done = mine.filter((o) => o.status === "settled");
-  const total = done.reduce((s, o) => s + (Number(o.pnl_usd) || 0), 0);
 
   return (
     <div className="animate-fade-up max-w-3xl space-y-5">
@@ -50,19 +45,13 @@ export default function Home() {
 
       <TourCard />
 
-      {practising ? (
-        <PracticeCard account={account} report={report} picks={picks}
+      {mode && (
+        <MoneyCard live={live} account={account} report={report} picks={picks}
           onAccount={(a) => { setAccount(a); void api.trades().then(setTrades).catch(() => {}); }}
           onAutopilot={(on) => setReport((r) => r && { ...r, autopilot: on })} />
-      ) : live ? <Card className="p-5">
-        <p className="muted-caption">Real money result so far</p>
-        <p className={`tnum mt-1 font-mono text-3xl font-semibold ${total > 0 ? "text-green-600 dark:text-bull" : total < 0 ? "text-red-600 dark:text-bear" : ""}`}>{trades ? fmtSigned(total, amount) : "…"}</p>
-        <p className="muted-caption mt-1">
-          {!trades ? "Loading" : done.length || open.length ? `${done.length} finished, ${open.length} still open` : "No real trades yet."}
-        </p>
-      </Card> : null}
+      )}
 
-      {report && !live && <PracticeProgress practice={report.practice} />}
+      {report && mode === "paper" && <PracticeProgress practice={report.practice} />}
       <SetupChecklist proven={Boolean(report?.practice.proven)} />
 
       <section>

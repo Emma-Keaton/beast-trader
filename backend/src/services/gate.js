@@ -33,6 +33,7 @@ import { getSettings } from "../store.js";
 import { liveTradingEnabled } from "./executor.js";
 import { riskProfile } from "../ml/riskprofile.js";
 import { walletConnected, walletFor } from "./onchain/wallet.js";
+import { practiceCap, practiceScale } from "./practiceAccount.js";
 import { syncSafety } from "./safety.js";
 
 const add = (checks, name, passed, detail) => checks.push({ name, passed: Boolean(passed), detail });
@@ -48,6 +49,37 @@ export const DEFAULT_LIMITS = {
   // Below this the fee eats the edge, so there is no point trading.
   minOrderUsd: 5,
 };
+
+/**
+ * The limits one order must respect. The risk slider sets them, and limits the
+ * user set by hand win. A practice balance above $1,000 has them grow with it.
+ */
+export function limitsFor(settings = {}, mode = "live", venue = "cex") {
+  const slider = Number.isFinite(settings.risk_level) ? riskProfile(settings.risk_level) : null;
+  const limits = {
+    ...DEFAULT_LIMITS,
+    ...(slider
+      ? {
+          maxOrderUsd: slider.maxOrderUsd,
+          minConfidence: slider.minConfidence,
+          maxDailyLossUsd: slider.maxDailyLossUsd,
+          // Total exposure is the sum of the per-trade cap and the open-position
+          // count, so both sides of the slider constrain it. Exposure is the real
+          // risk: five $500 trades is a very different account from one.
+          maxTotalExposureUsd: Number((slider.maxOrderUsd * slider.maxOpenPositions).toFixed(2)),
+        }
+      : {}),
+    ...(settings.risk_limits ?? {}),
+  };
+  if (mode === "live") return limits;
+  const scale = practiceScale(settings);
+  return {
+    ...limits,
+    maxOrderUsd: practiceCap(limits.maxOrderUsd, settings, venue === "dex"),
+    maxTotalExposureUsd: limits.maxTotalExposureUsd * scale,
+    maxDailyLossUsd: limits.maxDailyLossUsd * scale,
+  };
+}
 
 /**
  * Evaluate every prerequisite for an order.
@@ -78,8 +110,8 @@ export async function checkPrerequisites(ctx) {
   //    The shared state is re-read first, so a halt raised on one instance stops
   //    every other. If it cannot be read, live orders are refused.
   const safety = await syncSafety();
-  // A live sale only ever closes something the app bought, so a pause on new trades lets it through.
-  const closing = intent === "live" && side === "sell";
+  // A sale only ever closes something the app bought, so a pause on new trades lets it through.
+  const closing = side === "sell";
   const paused = closing ? safety.exitsHalted : safety.halted;
   add(
     checks,
@@ -125,22 +157,7 @@ export async function checkPrerequisites(ctx) {
    * different things: one is persisted user configuration, the other is a
    * resolved runtime limit set.
    */
-  const slider = Number.isFinite(settings.risk_level) ? riskProfile(settings.risk_level) : null;
-  const limits = {
-    ...DEFAULT_LIMITS,
-    ...(slider
-      ? {
-          maxOrderUsd: slider.maxOrderUsd,
-          minConfidence: slider.minConfidence,
-          maxDailyLossUsd: slider.maxDailyLossUsd,
-          // Total exposure is the sum of the per-trade cap and the open-position
-          // count, so both sides of the slider constrain it. Exposure is the real
-          // risk: five $500 trades is a very different account from one.
-          maxTotalExposureUsd: Number((slider.maxOrderUsd * slider.maxOpenPositions).toFixed(2)),
-        }
-      : {}),
-    ...(settings.risk_limits ?? {}),
-  };
+  const limits = limitsFor(settings, intent, ctx.venue);
 
   if (intent === "live") {
     // 3. Mode. Paper is the default everywhere in this app and live is opt-in
@@ -201,13 +218,18 @@ export async function checkPrerequisites(ctx) {
       );
     }
 
+  }
+
+  // Caps apply to both kinds of money, so practice teaches what real money allows.
+  // Selling what is held only lowers the risk.
+  if (!closing) {
     // 6. Caps. Last, because these depend on the order's own numbers rather
     //    than on configuration.
     add(
       checks,
       "order_cap",
       notionalUsd <= limits.maxOrderUsd,
-      `order ${fmt(notionalUsd)} is within the ${fmt(limits.maxOrderUsd)} per-trade cap`,
+      `${fmt(notionalUsd)} for one trade, and your trading rules allow ${fmt(limits.maxOrderUsd)}`,
     );
 
     /**
@@ -235,19 +257,19 @@ export async function checkPrerequisites(ctx) {
       checks,
       "exposure_cap",
       exposureUsd + notionalUsd <= limits.maxTotalExposureUsd,
-      `total exposure would be ${fmt(exposureUsd + notionalUsd)} against a ${fmt(limits.maxTotalExposureUsd)} cap`,
+      `you would have ${fmt(exposureUsd + notionalUsd)} in open trades, and your trading rules allow ${fmt(limits.maxTotalExposureUsd)}`,
     );
     add(
       checks,
       "daily_loss_cap",
       -realisedLossTodayUsd < limits.maxDailyLossUsd,
-      `today's realised loss is ${fmt(-realisedLossTodayUsd)} against a ${fmt(limits.maxDailyLossUsd)} limit`,
+      `you have lost ${fmt(-realisedLossTodayUsd)} today, and trading stops for the day at ${fmt(limits.maxDailyLossUsd)}`,
     );
     add(
       checks,
       "min_order",
       notionalUsd >= limits.minOrderUsd,
-      `order of ${fmt(notionalUsd)} is above the ${fmt(limits.minOrderUsd)} minimum worth trading`,
+      `${fmt(notionalUsd)} for one trade, and the smallest is ${fmt(limits.minOrderUsd)}`,
     );
   }
 

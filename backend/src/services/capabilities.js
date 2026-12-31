@@ -24,6 +24,11 @@ export function capabilities(settings = {}) {
   return {
     trading_mode,
     trade_authority,
+    /**
+     * Beast asks before each trade. Practice keeps its own answer, so letting
+     * practice run alone never lets real money run alone.
+     */
+    asksFirst: trading_mode === "live" ? trade_authority === "approve" : settings.practice_authority === "approve",
     /** Simulation. Nothing can reach a venue whatever the other setting says. */
     isPaper: trading_mode === "paper",
     /** The app may place an order without asking anyone. */
@@ -34,8 +39,12 @@ export function capabilities(settings = {}) {
 }
 
 /** What the app will actually do, in one sentence. The user reads this before giving away control. */
-export function describeCapabilities({ trading_mode, trade_authority }) {
-  if (trading_mode === "paper") return "Practice only. No real orders are placed, whatever the other settings say.";
+export function describeCapabilities({ trading_mode, trade_authority, asksFirst }) {
+  if (trading_mode === "paper") {
+    return asksFirst
+      ? "Practice money. You confirm each trade before it is placed. No real orders are sent."
+      : "Practice money. Beast places practice trades on its own. No real orders are sent.";
+  }
   return trade_authority === "approve"
     ? "The app decides what to trade and when. You confirm each order before it is sent."
     : "The app places real orders on its own, through the exchange or trading wallet you connected.";

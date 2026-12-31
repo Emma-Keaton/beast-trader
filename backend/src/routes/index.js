@@ -44,7 +44,8 @@ import { closePosition } from "../services/onchain/trade.js";
 import { syncSafety } from "../services/safety.js";
 import { costOf } from "../ml/lab/record.js";
 import { practiceRecord } from "../services/practice.js";
-import { PRACTICE, practiceAccount, practiceCash, restartPractice } from "../services/practiceAccount.js";
+import { PRACTICE, restartPractice } from "../services/practiceAccount.js";
+import { amountProblem, portfolio } from "../services/portfolio.js";
 import { MAX_PICKS, WINDOWS, performers, pickProblem, searchListed } from "../services/performers.js";
 import { STRATEGY_IDS } from "../ml/lab/strategies.js";
 
@@ -483,9 +484,9 @@ deviceRouter.get("/trades", ah(async (req, res) => {
   res.json([...new Map([...recent, ...open.flat()].map((o) => [o.id, o])).values()]);
 }));
 
-/** The practice balance, and what every open practice trade is worth now. */
-deviceRouter.get("/practice", ah(async (req, res) => {
-  res.json(await practiceAccount(req.deviceId));
+/** The balance in use, practice or real, and what every open trade is worth now. */
+deviceRouter.get("/portfolio", ah(async (req, res) => {
+  res.json(await portfolio(req.deviceId));
 }));
 
 /** Start practice again with a balance the person chose. */
@@ -496,7 +497,7 @@ deviceRouter.put("/practice", perUser(5), ah(async (req, res) => {
   }
   const problem = await restartPractice(req.deviceId, Math.round(start * 100) / 100);
   if (problem) return res.status(503).json({ error: problem });
-  res.json(await practiceAccount(req.deviceId));
+  res.json(await portfolio(req.deviceId));
 }));
 
 /** End one open trade now, practice or real, at the user's request. */
@@ -525,7 +526,7 @@ deviceRouter.post("/trades/:id/close", rateLimit({ max: 10, key: (req) => req.de
 }));
 
 deviceRouter.post("/trades/execute", perUser(10), ah(async (req, res) => {
-  const { symbol, signal, chain, address, amount_usd: amount } = req.body || {};
+  const { symbol, signal, chain, address, amount_usd: amount, mode } = req.body || {};
   const wrong = coinProblem(req.body);
   if (wrong) return res.status(400).json({ error: wrong });
   // Checked exactly: anything that was not LONG used to be treated as a sale.
@@ -533,11 +534,15 @@ deviceRouter.post("/trades/execute", perUser(10), ah(async (req, res) => {
   const snapshot = await marketSnapshot({ symbol, chain, address: typeof address === "string" && address ? address : undefined });
   if (!snapshot?.price_usd) return res.status(404).json({ error: "We couldn't find that coin's price." });
   const settings = (await getSettings(req.deviceId)) || {};
-  if (amount !== undefined) {
-    // Real money keeps the limits set under Trading rules.
-    if (settings.trading_mode === "live") return res.status(400).json({ error: "You can only choose the amount in practice mode." });
-    if (typeof amount !== "number" || !(amount >= PRACTICE.minTrade)) return res.status(400).json({ error: `The smallest trade is $${PRACTICE.minTrade}.` });
-    if (amount > (await practiceCash(req.deviceId, settings))) return res.status(400).json({ error: "You don't have that much practice money free." });
+  // The screen says which money it is about to use. If that changed on another
+  // device, a practice tap must not become a real order.
+  const using = settings.trading_mode === "live" ? "live" : "paper";
+  if (mode !== undefined && mode !== using) {
+    return res.status(409).json({ error: `You are using ${using === "live" ? "real" : "practice"} money now, so nothing was placed. Reopen the app and try again.` });
+  }
+  if (amount !== undefined && signal === "LONG") {
+    const bad = await amountProblem(req.deviceId, settings, amount, snapshot.source === "dexscreener" ? "dex" : "cex");
+    if (bad) return res.status(400).json({ error: bad });
   }
   const plan = planOrder(
     snapshot,
@@ -550,10 +555,10 @@ deviceRouter.post("/trades/execute", perUser(10), ah(async (req, res) => {
       model: "placed-by-you",
       basis: "manual",
     },
-    { ...settings, trading_mode: settings.trading_mode === "live" ? "live" : "paper" },
+    { ...settings, trading_mode: using },
   );
   if (!plan) return res.status(400).json({ error: "There's nothing to trade right now." });
-  if (amount !== undefined) Object.assign(plan, { notional_usd: amount, qty: Number((amount / plan.limit_price).toFixed(8)) });
+  if (amount !== undefined && signal === "LONG") Object.assign(plan, { notional_usd: amount, qty: Number((amount / plan.limit_price).toFixed(8)) });
   const order = await executeOrder(req.deviceId, plan, { confirmedByUser: true });
   res.status(201).json(order);
 }));
@@ -725,8 +730,10 @@ publicRouter.get("/exchanges", (_req, res) => {
 deviceRouter.get("/proposals", ah(async (req, res) => {
   const all = req.query.all === "true";
   const rows = (await findRows("proposals", { device_id: req.deviceId, ...(all ? {} : { status: PROPOSAL_STATUS.PENDING }) }, { limit: 200 }))
-    .filter((p) => all || isLive(p));
-  res.json({ proposals: rows, mode: describeCapabilities(capabilities((await getSettings(req.deviceId)) ?? {})) });
+    .map((p) => ({ ...p, mode: p.plan?.mode === "paper" ? "paper" : "live" }));
+  const caps = capabilities((await getSettings(req.deviceId)) ?? {});
+  // Only trades for the money in use can be confirmed.
+  res.json({ proposals: rows.filter((p) => all || (isLive(p) && p.mode === caps.trading_mode)), mode: describeCapabilities(caps), asks: caps.asksFirst });
 }));
 
 /**
@@ -790,6 +797,7 @@ const SETTING_RULES = {
   max_order_usd: between(1, config.maxOrderUsd),
   auto_trade_min_confidence: between(0, 1),
   exchange_id: [(v) => v === "" || SUPPORTED_EXCHANGES.some((e) => e.id === v), "is not an exchange we support"],
+  practice_authority: [(v) => AUTHORITIES.includes(v), `must be one of: ${AUTHORITIES.join(", ")}`],
   trade_authority: [(v) => AUTHORITIES.includes(v), `must be one of: ${AUTHORITIES.join(", ")}`],
   currency: [(v) => typeof v === "string" && /^[A-Z]{3}$/.test(v), "must be a three-letter code"],
 };

@@ -14,7 +14,7 @@ export const FEATURES = [
   {
     id: "coins", path: "/discover", title: "Find coins",
     what: "See which coins rose the most in the last 24 hours or 7 days, or search for any coin.",
-    how: "Tap Let Beast trade it, and the AI adds that coin to the ones it looks at. It does not buy straight away: it waits until one of its strategies sees a good moment. In practice, Buy now gets you a coin at once, for the amount you choose.",
+    how: "Tap Let Beast trade it, and the AI adds that coin to the ones it looks at. It does not buy straight away: it waits until one of its strategies sees a good moment. Buy now gets you a coin at once, for the amount you choose.",
     use: "Pick a few coins, or none: Beast also has its own list. A coin that is rising fast can fall just as fast.",
   },
   {
@@ -43,15 +43,15 @@ export const FEATURES = [
   },
   {
     id: "confirm", path: "/trades", title: "Trades to confirm",
-    what: "With real money, Beast can ask you before every trade. Those questions appear here.",
+    what: "Beast can ask you before every trade, with practice or real money. Those questions appear here.",
     how: "Each one shows how much, why, and what it costs. If you do nothing, it expires after 15 minutes and nothing is bought.",
-    use: "Tap Confirm or Decline. In practice mode this page stays empty.",
+    use: "Tap Confirm or Decline. To be asked, choose Ask me first under Account, Trading rules.",
   },
   {
     id: "trades", path: "/trades/open", title: "Your trades",
     what: "Everything you hold now, and how every finished trade turned out.",
     how: "Each trade has a stop loss, a price where it is sold to limit the damage, and a target, where it is sold for a profit. Beast watches both every minute.",
-    use: "In practice you see what each open trade would make if sold now. Tap Sell now to end one early. Finished trades show what you made or lost after fees.",
+    use: "You see what each open trade would make if sold now, and whether it is practice or real money. Tap Sell now to end one early. Finished trades show what you made or lost after fees.",
   },
   {
     id: "wallet", path: "/account/wallet", title: "Trading wallet",
@@ -68,7 +68,7 @@ export const FEATURES = [
   {
     id: "rules", path: "/account/rules", title: "Trading rules",
     what: "Practice or real money, how much risk to take, and whether Beast asks you first.",
-    how: "Real money stays locked until your practice trades have made a profit. You can go back to practice at any time.",
+    how: "Practice follows the same rules as real money, so you learn the real thing. Real money stays locked until your practice trades have made a profit. You can go back to practice at any time.",
     use: "Start with low risk and Ask me first. Change one thing at a time.",
   },
   {

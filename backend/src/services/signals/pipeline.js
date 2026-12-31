@@ -10,8 +10,6 @@ import { config } from "../../config.js";
 import { editSettings, findRows, getSettings, insertNew, insertRow, updateWhere } from "../../store.js";
 import { marketSnapshot } from "../snapshot.js";
 import { executeOrder, planOrder } from "../executor.js";
-import { checkPrerequisites } from "../gate.js";
-import { tradingPair } from "../exchange.js";
 import { capabilities } from "../capabilities.js";
 import { buildProposal } from "../assisted.js";
 import { profileFor } from "../../ml/chains.js";
@@ -202,7 +200,7 @@ export async function executeSignal(deviceId, signal, opts = {}) {
     if (!plan) return finish("blocked", "the order would be too small");
     Object.assign(plan, { signal_id: claimed.id, source_id: claimed.source_id ?? null });
 
-    if (mode === "live" && capabilities(settings).isAssisted && !confirmed) {
+    if (capabilities({ ...settings, trading_mode: mode }).asksFirst && !confirmed) {
       const proposal = buildProposal(
         { ...plan, device_id: deviceId, amount: plan.qty },
         { confidence: plan.confidence, model: "signal" },
@@ -211,18 +209,7 @@ export async function executeSignal(deviceId, signal, opts = {}) {
       return finish("proposed", "waiting for your confirmation", { proposal });
     }
 
-    if (mode === "paper") {
-      const gate = await checkPrerequisites({
-        deviceId,
-        symbol: tradingPair(plan.symbol),
-        side: s.side,
-        notionalUsd: plan.notional_usd,
-        intent: "paper",
-        modelBasis: "signal",
-      });
-      if (!gate.allowed) return finish("blocked", gate.failures.map((f) => f.detail).join("; "));
-    }
-    // In live mode executeOrder runs the full gate itself.
+    // executeOrder runs the full gate itself.
     const order = await executeOrder(deviceId, plan, { confirmedByUser: confirmed, source });
     const placed = /^(filled|submitted|settled|closing)/.test(order.status);
     return finish(placed ? "executed" : "blocked", placed ? null : order.note, { order });

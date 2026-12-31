@@ -1,12 +1,14 @@
 import { config } from "../config.js";
 import { alertSettled } from "./tradealerts.js";
 import { sizePosition } from "../ml/sizing.js";
-import { checkPrerequisites, describeFailures } from "./gate.js";
+import { checkPrerequisites } from "./gate.js";
 import { placeOrder, tradingPair } from "./exchange.js";
 import { capabilities } from "./capabilities.js";
 import { chainBreaker } from "../ml/chains.js";
 import { PRACTICE, practiceCap, practiceCash } from "./practiceAccount.js";
-import { executeOnchain } from "./onchain/trade.js";
+import { coinIssue, executeOnchain, sameCoin } from "./onchain/trade.js";
+import { checkToken } from "./onchain/tokencheck.js";
+import { costOf } from "../ml/lab/record.js";
 import { resolveHorizonMs } from "../ml/paper.js";
 import { everyRow, findRows, getSettings, insertRow, listCollection, updateRow, updateWhere } from "../store.js";
 
@@ -52,12 +54,19 @@ export const ORDER_HORIZON_MS = resolveHorizonMs("model");
  * The gate always accepted these numbers, but nothing supplied them, so the
  * exposure and daily-loss caps compared against zero and could never trip.
  */
-export async function liveRisk(deviceId, now = Date.now()) {
+export const liveRisk = (deviceId, now = Date.now()) => riskOf(deviceId, "live", now);
+
+export async function riskOf(deviceId, mode, now = Date.now()) {
   // Asked for by status, so a long list of refused orders can never hide an open one.
-  const of = (status, opts) => everyRow("orders", { device_id: deviceId, mode: "live", status }, opts);
-  const today = `${new Date(now).toISOString().slice(0, 10)}T00:00:00`;
+  const of = (status, opts) => everyRow("orders", { device_id: deviceId, mode, status }, opts);
+  let today = `${new Date(now).toISOString().slice(0, 10)}T00:00:00`;
+  if (mode === "paper") {
+    // Starting practice again also starts the day's losses again.
+    const since = (await getSettings(deviceId))?.practice?.since;
+    if (since > today) today = since;
+  }
   const [open, done] = await Promise.all([
-    Promise.all(["filled_live", "submitted_live", "submitting", "closing"].map((s) => of(s))),
+    Promise.all((mode === "live" ? ["filled_live", "submitted_live", "submitting", "closing"] : ["filled_paper"]).map((s) => of(s))),
     of("settled", { since: ["settled_at", today] }),
   ]);
   const total = (rows, field) => rows.reduce((t, o) => t + (Number(o[field]) || 0), 0);
@@ -125,8 +134,9 @@ export function planOrder(snapshot, prediction, risk) {
 /**
  * Execute a planned order.
  *
- * Paper (the default) books a simulated fill at market and marks it to market
- * after the horizon.
+ * Practice and real money follow the same steps: confirmation, the trade gate
+ * with its limits, the coin's safety check, and selling only what is held. The
+ * difference is the last one. Practice books a pretend fill at the real price.
  *
  * Live dispatches to `exchange.placeOrder()`, which already speaks signed
  * Binance/Coinbase and validates symbol, amount, price and step size. This
@@ -152,6 +162,9 @@ export function planOrder(snapshot, prediction, risk) {
  *     be the thing standing between a mistake and real money — the other three
  *     still do.
  */
+const NOT_CONFIRMED = "this account confirms each trade, and nobody confirmed this one";
+const NONE_HELD = "the app only sells coins it bought for you, and it holds none of this one";
+
 export async function executeOrder(deviceId, plan, opts = {}) {
   if (!plan) return null;
 
@@ -169,7 +182,7 @@ export async function executeOrder(deviceId, plan, opts = {}) {
 
     const settings = (await getSettings(deviceId)) ?? {};
     if (!capabilities(settings).isAutonomous && !opts.confirmedByUser) {
-      return refuse("this account confirms each trade, and nobody confirmed this one");
+      return refuse(NOT_CONFIRMED);
     }
     const exchangeId = plan.exchange_id ?? settings.exchange_id ?? config.exchangeId;
 
@@ -177,7 +190,7 @@ export async function executeOrder(deviceId, plan, opts = {}) {
     // ever trades by contract address, from the trading wallet.
     const onchain = plan.venue === "dex";
     // Selling what is held lowers the risk, so the exposure limits do not apply.
-    const risk = onchain && plan.side === "SELL" ? {} : await liveRisk(deviceId);
+    const risk = plan.side === "SELL" ? {} : await liveRisk(deviceId);
 
     // Gate 2: the single chokepoint every order must pass.
     const gate = await checkPrerequisites({
@@ -198,7 +211,7 @@ export async function executeOrder(deviceId, plan, opts = {}) {
     });
     // Booked, not dropped: an order the user can see and understand is far
     // more useful than a silent no-op when something blocks trading.
-    if (!gate.allowed) return refuse(`trade gate refused: ${describeFailures(gate)}`);
+    if (!gate.allowed) return refuse(gate.failures.map((f) => f.detail).join("; "));
 
     if (onchain) return executeOnchain(deviceId, plan, { settings, confirmed: Boolean(opts.confirmedByUser), refuse });
 
@@ -207,7 +220,7 @@ export async function executeOrder(deviceId, plan, opts = {}) {
       const { closeOnExchange, heldOnExchange } = await import("./exchangePositions.js");
       let last = null;
       for (const o of await heldOnExchange(deviceId, plan.symbol)) last = (await closeOnExchange(o, plan.limit_price, opts.confirmedByUser ? "you chose to sell" : "a signal said to sell")) ?? last;
-      return last ?? refuse("the app only sells coins it bought for you, and it holds none of this one");
+      return last ?? refuse(NONE_HELD);
     }
 
     // Gate 4: which network. An explicit option wins; otherwise follow config.
@@ -273,27 +286,60 @@ export async function executeOrder(deviceId, plan, opts = {}) {
     return { ...row, ...patch };
   }
 
+  const refuse = (note) => insertRow("orders", { device_id: deviceId, ...plan, status: "blocked", note });
+  const settings = (await getSettings(deviceId)) ?? {};
+  if (capabilities({ ...settings, trading_mode: "paper" }).asksFirst && !opts.confirmedByUser) return refuse(NOT_CONFIRMED);
+  const onchain = plan.venue === "dex";
+  const selling = plan.side === "SELL";
+  const held = selling || onchain ? (await everyRow("orders", { device_id: deviceId, mode: "paper", side: "BUY", status: "filled_paper" })).filter((o) => o.venue === plan.venue && (onchain ? sameCoin(o, plan) : o.symbol === plan.symbol)) : [];
+
+  if (selling) {
+    let sold = null;
+    for (const o of held) {
+      if (await settleOrder(o, plan.limit_price, { why: opts.confirmedByUser ? "you chose to sell" : "a signal said to sell", cost: costOf(o.venue) })) sold = o.id;
+    }
+    return sold ? (await findRows("orders", { id: sold }, { limit: 1 }))[0] : refuse(NONE_HELD);
+  }
+
   // Practice money runs out like real money does.
   const cash = await practiceCash(deviceId);
-  if (cash < PRACTICE.minTrade) {
-    return insertRow("orders", { device_id: deviceId, ...plan, status: "blocked", note: "all your practice money is in open trades" });
-  }
+  if (cash < PRACTICE.minTrade) return refuse("all your practice money is in open trades");
   if (plan.notional_usd > cash) {
     const notional = Math.floor(cash * 100) / 100;
     plan = { ...plan, notional_usd: notional, qty: Number((notional / plan.limit_price).toFixed(8)) };
   }
-  const fillPrice = plan.limit_price;
-  // When this position is marked to market. Without it the order is a display
-  // row forever — no outcome, so nothing to train on, and no realised P&L.
-  const dueAt = plan.due_at ?? new Date(Date.now() + ORDER_HORIZON_MS).toISOString();
+
+  const gate = await checkPrerequisites({
+    deviceId,
+    symbol: tradingPair(plan.symbol) ?? plan.symbol,
+    side: "buy",
+    notionalUsd: plan.notional_usd ?? 0,
+    intent: "paper",
+    modelBasis: plan.model_basis,
+    confidence: opts.confirmedByUser ? undefined : plan.confidence,
+    venue: plan.venue,
+    chain: plan.chain,
+    breakerOverride: chainBreaker(onchain ? plan.chain : "cex"),
+    ...(await riskOf(deviceId, "paper")),
+  });
+  if (!gate.allowed) return refuse(gate.failures.map((f) => f.detail).join("; "));
+
+  if (onchain) {
+    const issue = coinIssue(plan);
+    if (issue) return refuse(issue);
+    if (held.length && !opts.confirmedByUser) return refuse("you already hold this coin");
+    const risks = await (opts.checkToken ?? checkToken)(plan.chain, plan.token_mint);
+    if (risks.length) return refuse(`the token safety check failed: ${risks.join("; ")}`);
+  }
   return insertRow("orders", {
     device_id: deviceId,
     ...plan,
     status: "filled_paper",
-    filled_price: fillPrice,
+    filled_price: plan.limit_price,
     filled_at: new Date().toISOString(),
     pnl_usd: 0,
-    due_at: dueAt,
+    // A trade the user placed by hand is theirs to end; stops still apply.
+    due_at: plan.model_basis === "manual" ? null : (plan.due_at ?? new Date(Date.now() + resolveHorizonMs(plan.model_basis)).toISOString()),
   });
 }
 

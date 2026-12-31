@@ -1,4 +1,4 @@
-import { updateRow, updateWhere } from "../store.js";
+import { getSettings, updateRow, updateWhere } from "../store.js";
 import { executeOrder } from "./executor.js";
 import { marketSnapshot } from "./snapshot.js";
 
@@ -153,6 +153,12 @@ export async function confirmProposal(deviceId, id, { snapshotFn = marketSnapsho
       await finish(PROPOSAL_STATUS.EXPIRED, "expired before it was confirmed");
       return { status: 409, error: "This trade has expired. Prices move quickly, so the app will suggest a new one." };
     }
+    // A practice trade must never be confirmed into a real one, or the other way round.
+    const mode = p.plan.mode === "paper" ? "paper" : "live";
+    if (((await getSettings(deviceId))?.trading_mode === "live" ? "live" : "paper") !== mode) {
+      await finish(PROPOSAL_STATUS.EXPIRED, "you switched between practice and real money");
+      return { status: 409, error: `This was suggested for ${mode === "live" ? "real" : "practice"} money, and you have switched since. It was not placed.` };
+    }
     const dex = p.plan.venue === "dex";
     const now = await snapshotFn({ symbol: p.symbol, ...(dex ? { chain: p.chain, address: p.token_mint ?? undefined } : {}) });
     const price = Number(now?.price_usd);
@@ -161,7 +167,7 @@ export async function confirmProposal(deviceId, id, { snapshotFn = marketSnapsho
       return { status: 409, error: "The price has moved too far since this was suggested, so it was not placed." };
     }
     const qty = Number((p.plan.notional_usd / price).toFixed(8));
-    const order = await executeOrder(deviceId, { ...p.plan, mode: "live", limit_price: price, qty }, { confirmedByUser: true });
+    const order = await executeOrder(deviceId, { ...p.plan, mode, limit_price: price, qty }, { confirmedByUser: true });
     const placed = /^(filled|submitted|settled|closing)/.test(order.status);
     await finish(placed ? PROPOSAL_STATUS.EXECUTED : PROPOSAL_STATUS.PENDING, order.note ?? null);
     return placed ? { order } : { status: 409, error: order.note ?? "The order was not placed.", order };

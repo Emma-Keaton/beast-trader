@@ -79,17 +79,19 @@ test("the same message twice produces one signal", async () => {
   assert.equal((await ingest(msg)).duplicate, true);
 });
 
-test("a buy signal books a BUY, and a sell signal a SELL", async () => {
-  for (const [text, side] of [["Buy SOL entry 150 sl 140 tp 170", "BUY"], ["Short SOL entry 150 sl 160 tp 130", "SELL"]]) {
-    const deviceId = dev();
-    await savePrefs(deviceId, { auto_trade: true });
-    const r = await ingest({ deviceId, text, sourceType: "channel" }, { snapshotFn });
-    assert.equal(r.signal.status, "executed", r.reason);
-    assert.equal(r.order.side, side);
-    assert.equal(r.order.mode, "paper");
-    assert.equal(r.order.signal_id, r.signal.id);
-    assert.ok(r.order.notional_usd <= 50);
-  }
+test("a buy signal buys, and a sell signal sells what was bought", async () => {
+  const deviceId = dev();
+  await savePrefs(deviceId, { auto_trade: true });
+  const send = (text) => ingest({ deviceId, text, sourceType: "channel" }, { snapshotFn });
+  const early = await send("Short SOL entry 150 sl 161 tp 130");
+  assert.deepEqual([early.signal.status, /holds none/.test(early.reason)], ["blocked", true], "practice can't sell what it doesn't hold, like real money");
+  const r = await send("Buy SOL entry 150 sl 140 tp 170");
+  assert.equal(r.signal.status, "executed", r.reason);
+  assert.deepEqual([r.order.side, r.order.mode, r.order.signal_id], ["BUY", "paper", r.signal.id]);
+  assert.ok(r.order.notional_usd <= 50);
+  const s = await send("Short SOL entry 150 sl 160 tp 130");
+  assert.equal(s.signal.status, "executed", s.reason);
+  assert.deepEqual([s.order.id, s.order.status], [r.order.id, "settled"]);
 });
 
 test("two executors racing for one signal place one order", async () => {

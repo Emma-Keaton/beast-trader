@@ -172,6 +172,7 @@ export interface SignalPrefs {
  * flat shape invites rendering only the flattering part of it.
  */
 export type Proposal = {
+  mode: "paper" | "live";
   id: string;
   symbol: string;
   side: "BUY" | "SELL";
@@ -197,7 +198,7 @@ export type Proposal = {
   };
 };
 
-export type ProposalInbox = { proposals: Proposal[]; mode: string };
+export type ProposalInbox = { proposals: Proposal[]; mode: string; asks: boolean };
 
 /** One risk profile, as resolved by the server. */
 export type RiskProfile = {
@@ -322,11 +323,11 @@ export const api = {
     request<ResearchNote>("/api/research", { method: "POST", body: JSON.stringify({ symbol, chain }) }),
   signals: () => request<SignalLog[]>("/api/signals"),
   trades: () => request<Order[]>("/api/trades"),
-  /** `amount_usd` works in practice only. Real trades follow the Trading rules. */
-  execute: (symbol: string, signal: string, chain?: string, address?: string | null, amount_usd?: number) =>
-    request<Order>("/api/trades/execute", { method: "POST", body: JSON.stringify({ symbol, signal, chain, address, amount_usd }) }),
-  practice: () => request<PracticeAccount>("/api/practice"),
-  setPractice: (start_usd: number) => request<PracticeAccount>("/api/practice", { method: "PUT", body: JSON.stringify({ start_usd }) }),
+  /** `mode` is the money the screen showed. The server refuses if it has changed since. */
+  execute: (t: { symbol: string; signal: "LONG" | "SHORT"; mode: "paper" | "live"; chain?: string; address?: string | null; amount_usd?: number }) =>
+    request<Order>("/api/trades/execute", { method: "POST", body: JSON.stringify(t) }),
+  portfolio: () => request<Portfolio>("/api/portfolio"),
+  setPractice: (start_usd: number) => request<Portfolio>("/api/practice", { method: "PUT", body: JSON.stringify({ start_usd }) }),
   settings: () => request<DeviceSettings>("/api/settings"),
   saveSettings: (s: Partial<Omit<DeviceSettings, "exchanges">> & { exchanges?: Record<string, { apiKey?: string; apiSecret?: string; passphrase?: string }> }) =>
     request<DeviceSettings>("/api/settings", { method: "PUT", body: JSON.stringify(s) }),
@@ -568,22 +569,30 @@ export interface SignalLog {
   created_at: string;
 }
 
-/** Pretend money, in US dollars. Profits are after costs. */
-export interface PracticeAccount {
-  start_usd: number;
+/** What someone has, in US dollars: practice or real money, whichever is in use. Profits are after costs. */
+export interface Portfolio {
+  mode: "paper" | "live";
+  /** False when real money is on but no exchange or wallet is connected. */
+  connected: boolean;
+  /** Practice only. */
+  start_usd: number | null;
   since: string | null;
-  value_usd: number;
-  cash_usd: number;
+  /** Null when the exchange or wallet could not be read. */
+  value_usd: number | null;
+  cash_usd: number | null;
+  /** The most one trade may use right now, on an exchange and on-chain. */
+  max_trade_usd: { cex: number; dex: number };
   in_trades_usd: number;
   finished_usd: number;
   open_usd: number;
   result_usd: number;
-  result_pct: number;
+  result_pct: number | null;
   finished: number;
   won: number;
-  open: { id: string; price: number; pnl_usd: number; pnl_pct: number }[];
+  open: { id: string; symbol: string; price: number; pnl_usd: number; pnl_pct: number }[];
   unpriced: number;
-  limits: { min: number; max: number };
+  /** The practice balances to choose from. */
+  limits: { min: number; max: number } | null;
 }
 
 export interface Order {
@@ -678,6 +687,8 @@ export interface DeviceSettings {
   currency?: string;
   /** How much authority the app has. Defaults to paper when unset. */
   trade_authority?: "auto" | "approve";
+  /** The same choice for practice money, kept apart so neither changes the other. */
+  practice_authority?: "auto" | "approve";
   /** Which venue live orders go to. Others may also be connected. */
   exchange_id?: string;
   /**
