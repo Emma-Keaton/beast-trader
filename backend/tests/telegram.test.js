@@ -5,7 +5,7 @@ import { config } from "../src/config.js";
 import { dailySummary, handleUpdate, sendDailySummaries, setupBot } from "../src/services/telegram.js";
 import { alertOrder, alertSettled } from "../src/services/tradealerts.js";
 import { settleOrders } from "../src/services/executor.js";
-import { getSettings, insertRow } from "../src/store.js";
+import { getSettings, insertRow, putSettings } from "../src/store.js";
 
 const realFetch = globalThis.fetch;
 let sent;
@@ -26,13 +26,18 @@ test("/start opens the Mini App and registers the user for alerts", async () => 
   const r = await say(id, "/start");
   assert.equal(appUrl(r), "https://app.example/");
   assert.ok(await getSettings(`tg:${id}`));
+  await putSettings(`tg:${id}`, { trading_mode: "live" });
+  assert.match((await say(id, "/start")).text, /using real money/);
   config.telegram.webAppUrl = "";
   assert.equal(appUrl(await say(id, "/start")), undefined, "Telegram rejects a button without an HTTPS address");
 });
 
 test("setup registers the webhook with its secret, the commands and the app button", async () => {
   assert.equal((await setupBot()).ok, true);
-  assert.deepEqual(sent.map((s) => s.method), ["setWebhook", "setMyCommands", "setChatMenuButton"]);
+  assert.deepEqual(sent.map((s) => s.method), ["setWebhook", "setMyCommands", "setChatMenuButton", "setMyCommands", "getMe"]);
+  assert.ok(!sent[1].commands.some((c) => ["admin", "kill"].includes(c.command)), "other people are not shown the admin commands");
+  assert.deepEqual(sent[3].scope, { type: "chat", chat_id: 1 });
+  assert.equal(sent[3].commands[0].command, "admin");
   assert.equal(sent[0].url, "https://api.example/api/telegram/webhook");
   assert.equal(sent[0].secret_token, "hook-secret-for-tests");
   assert.ok(["message", "channel_post", "callback_query"].every((u) => sent[0].allowed_updates.includes(u)));
@@ -41,14 +46,25 @@ test("setup registers the webhook with its secret, the commands and the app butt
   assert.deepEqual(await setupBot(), { ok: false, missing: ["PUBLIC_URL"] });
 });
 
+test("the admin's Start still answers when Telegram refuses to list the commands", async () => {
+  globalThis.fetch = async () => ({ ok: false, status: 400 });
+  assert.equal(appUrl(await say(1, "/start")), "https://app.example/");
+});
+
 test("every advertised command answers", async () => {
   await setupBot();
   const id = uid();
   for (const { command } of sent[1].commands.filter((c) => !["analyze", "scan"].includes(c.command))) {
     assert.doesNotMatch((await say(id, `/${command}`)).text, /don't know that command/, command);
   }
-  assert.match((await say(id, "/admin")).text, /Only an admin/);
-  assert.match((await say(1, "/admin")).text, /\/kill on/);
+  assert.match((await say(id, "/admin")).text, /don't know that command/);
+  const page = await say(1, "/admin");
+  assert.match(page.text, /\/kill on/);
+  assert.equal(appUrl(page), "https://app.example/admin");
+  config.telegram.adminIds = [];
+  const early = await say(id, "/admin");
+  assert.match(early.text, new RegExp(String(id)));
+  assert.equal(appUrl(early), undefined);
   assert.equal(appUrl(await say(id, "/wallet")), "https://app.example/account/wallet");
 });
 

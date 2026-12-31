@@ -137,16 +137,28 @@ export async function setupBot() {
   await callTelegram("setWebhook", { url: webhook, secret_token: webhookSecret, allowed_updates: ["message", "channel_post", "callback_query"] });
   await callTelegram("setMyCommands", { commands: BOT_COMMANDS });
   await callTelegram("setChatMenuButton", { menu_button: { type: "web_app", text: "Open app", web_app: { url: webAppUrl } } });
-  return { ok: true, webhook, app: webAppUrl };
+  await Promise.all(config.telegram.adminIds.map(showAdminCommands));
+  // Only BotFather can switch the main app on. With it, links and the bot's profile open the app without a chat.
+  const me = (await callTelegram("getMe", {}).catch(() => null))?.result;
+  return { ok: true, webhook, app: webAppUrl, main_app: Boolean(me?.has_main_web_app) };
 }
+
+/** List the admin commands in the admin's own chat only. Telegram refuses until they have pressed Start. */
+const showAdminCommands = (chatId) =>
+  callTelegram("setMyCommands", { commands: [...ADMIN_COMMANDS, ...BOT_COMMANDS], scope: { type: "chat", chat_id: Number(chatId) } })
+    .catch((err) => console.warn("[bot] admin commands not listed:", err.message));
+
+const UNKNOWN = "I don't know that command. Try /help";
 
 const ALERTS = { signals: "notify_signals", trades: "notify_trades", whales: "notify_whales", daily: "notify_daily" };
 
 const COMMANDS = {
-  async start({ deviceId }) {
+  async start({ deviceId, userId }) {
     // Alerts go to people with a settings row, so the first /start creates one.
-    if (!(await getSettings(deviceId))) await putSettings(deviceId, {});
-    return { text: `You are signed in. Tap the button to open the app.\n\n${HELP}`, ...openApp() };
+    const settings = await getSettings(deviceId);
+    if (!settings) await putSettings(deviceId, {});
+    if (isAdmin(deviceId)) await showAdminCommands(userId);
+    return { text: `<b>Welcome to Beast Trader</b>\nYou are signed in, using ${settings?.trading_mode === "live" ? "real" : "practice"} money. Tap the button to open the app.\n\n/help shows what you can do in this chat.`, ...openApp() };
   },
   help: async () => ({ text: HELP, ...openApp() }),
 
@@ -176,7 +188,9 @@ Never send a key, password or recovery phrase in this chat. We will never ask fo
   },
 
   async admin(ctx) {
-    if (!isAdmin(ctx.deviceId)) return "Only an admin can do that.";
+    // Before anyone is set up, the owner needs to know what to do. Afterwards others learn nothing.
+    if (!config.telegram.adminIds.length) return `No admin is set up yet. Your Telegram id is <code>${ctx.userId}</code>`;
+    if (!isAdmin(ctx.deviceId)) return UNKNOWN;
     return { text: `${await COMMANDS.status(ctx)}\n\n/kill on stops new trades for everyone. Stop losses keep working.\n/kill all also stops selling.\n/kill off resumes trading.`, ...openApp("Open the admin page", "/admin") };
   },
 
@@ -272,6 +286,11 @@ Never send a key, password or recovery phrase in this chat. We will never ask fo
   id: async ({ userId }) => `Your Telegram id is <code>${userId}</code>`,
 };
 
+const ADMIN_COMMANDS = [
+  { command: "admin", description: "Open the admin page" },
+  { command: "kill", description: "Stop trades for everyone: on, all or off" },
+];
+
 export const BOT_COMMANDS = [
   ["analyze", "What the model thinks of a coin"], ["scan", "Top movers on a chain"], ["whales", "Latest big movements"],
   ["signals", "Recent signals"], ["sources", "Channels you follow"], ["addsource", "Follow a public channel"],
@@ -321,7 +340,7 @@ export async function handleUpdate(update) {
   const cmd = /^\/([a-z]+)(?:@\w+)?(?:\s+([\s\S]*))?$/i.exec(text);
   if (cmd) {
     const run = Object.hasOwn(COMMANDS, cmd[1].toLowerCase()) ? COMMANDS[cmd[1].toLowerCase()] : null;
-    const out = run ? await run({ arg: (cmd[2] ?? "").trim(), deviceId, userId: msg.from.id }) : "I don't know that command. Try /help";
+    const out = run ? await run({ arg: (cmd[2] ?? "").trim(), deviceId, userId: msg.from.id }) : UNKNOWN;
     const { text: body, ...extra } = typeof out === "string" ? { text: out } : out;
     return reply(msg.chat.id, body, extra);
   }

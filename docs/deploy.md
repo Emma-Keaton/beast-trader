@@ -108,7 +108,13 @@ is the web app from step 3; Telegram signs people in, so there is no password.
 
         select left(content::text, 300) from net._http_response order by id desc limit 1;
 
-4. Open the bot and send `/start`.
+4. Open the bot and press **Start**. Telegram does not let that button open an app by
+   itself, so the bot answers with one that does.
+5. To skip the chat, open BotFather, choose the bot, then Bot Settings, Configure Mini
+   App, and enter the web app's address. After that `t.me/YourBot?startapp` opens the app
+   directly, and so does the button on the bot's profile. Step 3 then reports `"main_app":true`.
+6. Send `/id`, put the number in `ADMIN_CHAT_IDS`, redeploy the backend and run step 3
+   again. `/admin` then opens the admin page, and only your chat lists the command.
 
 Run step 3 again if either address changes. To also get a direct link such as
 `t.me/YourBot/app`, use `/newapp` in BotFather with the web app's address.

@@ -169,7 +169,7 @@ test("every signal route answers, scoped to its owner", async (t) => {
 
 test("the bot answers commands, reads pasted signals, and guards the kill switch", async () => {
   const msg = (text, from = 7) => ({ message: { message_id: Math.floor(Math.random() * 1e9), date: Date.now() / 1000, from: { id: from }, chat: { id: from, type: "private" }, text } });
-  assert.match((await handleUpdate(msg("/start"))).text, /Practice mode/);
+  assert.match((await handleUpdate(msg("/start"))).text, /practice money/);
   assert.match((await handleUpdate(msg("/kill on", 7))).text, /Only an admin/);
   assert.match((await handleUpdate(msg("/mode live"))).text, /real money/);
   assert.match((await handleUpdate(msg("/constructor"))).text, /don't know/);
