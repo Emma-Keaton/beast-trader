@@ -31,7 +31,8 @@ async function recentMoves() {
   const out = [];
   for (let offset = 0; offset < 5000; offset += 1000) {
     const page = await findRows("money_movements", {}, { order: "ts.desc", limit: 1000, offset, since });
-    out.push(...page);
+    // Price moves are already in the prices. Counting them as money would count them twice.
+    out.push(...page.filter((m) => !m.kind.endsWith("_move")));
     if (page.length < 1000) break;
   }
   return out;

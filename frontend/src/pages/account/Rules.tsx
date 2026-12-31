@@ -22,15 +22,24 @@ function Checks({ readiness }: { readiness: Readiness }) {
   );
 }
 
+const FundingAdvice = () => (
+  <>
+    <li>Only fund what you can afford to lose. Keep the rest somewhere Beast can't reach.</li>
+    <li>Set limits you are comfortable with: the most in one trade, and the daily loss that stops trading.</li>
+    <li>Check in often. To stop, choose Ask me first or go back to practice money.</li>
+  </>
+);
+
 /** Practice or real money, who decides, and how much is at stake. Each change is saved at once. */
 export default function Rules() {
   const toast = useToast();
-  const { refresh } = useAppState();
+  const { refresh, wallet } = useAppState();
   const [s, setS] = useState<DeviceSettings | null>(null);
   const [risk, setRisk] = useState<RiskResult | null>(null);
   const [level, setLevel] = useState(50);
   const [ready, setReady] = useState<Readiness | null>(null);
   const [asking, setAsking] = useState(false);
+  const [handsOff, setHandsOff] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -54,6 +63,7 @@ export default function Rules() {
   }
 
   const live = s?.trading_mode === "live";
+  const exchange = Object.values(s?.exchanges ?? {}).some((x) => x.hasKey);
   const saveRisk = () => {
     if (risk?.chosen !== false && level === risk?.profile.position) return;
     void run(async () => setRisk({ ...(await api.risk(level)), chosen: true }));
@@ -100,13 +110,14 @@ export default function Rules() {
               legend={live ? "With real money, who decides?" : "With practice money, who decides?"}
               value={(live ? s.trade_authority : s.practice_authority) ?? (live ? "approve" : "auto")}
               disabled={busy}
-              onChange={(v) => void run(async () => setS(await api.saveSettings(live ? { trade_authority: v } : { practice_authority: v })))}
+              onChange={(v) => live && v === "auto" ? setHandsOff(true) : void run(async () => setS(await api.saveSettings(live ? { trade_authority: v } : { practice_authority: v })))}
               options={[
                 { value: "approve", title: "Ask me first", hint: "You confirm every purchase. A good way to start." },
                 { value: "auto", title: "Trade by itself", hint: "Beast buys and sells alone, inside your limits." },
               ]}
             />
             {!live && <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">This is for practice only. You choose again when you switch to real money{s.trade_authority === "auto" ? ", where Beast is set to trade by itself" : ", which starts with Ask me first"}.</p>}
+            {live && s.trade_authority === "auto" && <div className="mt-4 rounded-control border border-red-600/60 p-4 text-sm"><p className="font-semibold">Beast is trading real money without asking</p><ul className="mt-2 list-disc space-y-1 pl-5 text-slate-600 dark:text-slate-300"><FundingAdvice /></ul></div>}
             <Help topic="live" label="Compare these" />
           </Card>
 
@@ -131,6 +142,28 @@ export default function Rules() {
       )}
 
       <ConfirmModal
+        open={handsOff}
+        title="Let Beast trade real money by itself?"
+        destructive
+        busy={busy}
+        confirmLabel="Yes, trade by itself"
+        cancelLabel="Keep asking me"
+        onCancel={() => setHandsOff(false)}
+        onConfirm={() => void run(async () => { setS(await api.saveSettings({ trade_authority: "auto" })); setHandsOff(false); })}
+        body={
+          <>
+            <p>Beast will buy and sell day and night without asking, even when the app is closed. It can use:</p>
+            <ul className="list-disc space-y-1 pl-5">
+              <li>{exchange ? "the exchange you connected" : "your exchange, once you connect one"}</li>
+              <li>{wallet?.connected ? <>your trading wallet, on {wallet.chains.map((c) => c.label).join(", ")}</> : "your trading wallet, once it is set up, on every chain Beast supports"}</li>
+            </ul>
+            <p>On each chain it can only spend the USDC you put there. A chain with no money is left alone.</p>
+            <ul className="list-disc space-y-1 pl-5"><FundingAdvice /></ul>
+          </>
+        }
+      />
+
+      <ConfirmModal
         open={asking}
         title="Start using real money?"
         destructive
@@ -148,7 +181,7 @@ export default function Rules() {
         body={
           <>
             <p>From now on Beast places <strong>real orders with your own money</strong>. A profit in practice doesn't mean a profit here. You can lose some or all of it.</p>
-            <p>Start with an amount you can afford to lose. You can go back to practice at any time.</p>
+            <p><strong>Only fund what you can manage.</strong> Put in an amount you can afford to lose, and set your limits on this page first. You can go back to practice at any time.</p>
           </>
         }
       />

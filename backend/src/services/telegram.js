@@ -3,9 +3,10 @@ import { config } from "../config.js";
 import { telegramIdentity } from "../auth.js";
 import { callTelegram, esc, openApp, sendMessage } from "../core/telegramApi.js";
 import { signedUsd } from "./tradealerts.js";
-import { deleteRow, editSettings, ensureUser, everyRow, findRows, getSettings, insertNew, updateWhere } from "../store.js";
+import { deleteRow, editSettings, ensureUser, everyRow, findRows, getSettings, insertNew, loadState, saveState, updateWhere } from "../store.js";
 import { recentMovements } from "./marketflow.js";
-import { chainMovers } from "./data.js";
+import { coinKey, placeName, worthTelling } from "./movers.js";
+import { performers } from "./performers.js";
 import { marketSnapshot } from "./snapshot.js";
 import { research } from "./research.js";
 import { setTradingMode } from "./gate.js";
@@ -50,17 +51,25 @@ export async function notifySignal(deviceId, result) {
 }
 
 const FLOW_WORD = { buy: "bought", sell: "sold", inflow: "moved to an exchange", outflow: "left an exchange", transfer: "transferred" };
-const flowLine = (m) => `• <b>${esc(m.symbol)}</b> ${compact(m.amount_usd)} ${FLOW_WORD[m.side] ?? esc(m.side)} <i>(${esc(m.chain)})</i>`;
+const signedPct = (n) => `${n > 0 ? "+" : ""}${Number(n).toFixed(1)}%`;
+const flowLine = (m) => m.kind.endsWith("_move")
+  ? `${m.side === "up" ? "🟢" : "🔴"} <b>${esc(m.symbol)}</b> ${signedPct(m.detail?.price_change_pct ?? 0)} in ${m.detail?.hours === 1 ? "an hour" : "a day"} <i>(${esc(placeName(m.chain))})</i>`
+  : m.kind.endsWith("_spike") ? `• <b>${esc(m.symbol)}</b> ${esc(m.detail?.times_normal ?? "")}× its usual trading, mostly ${m.side === "buy" ? "buying" : "selling"} <i>(${esc(placeName(m.chain))})</i>`
+  : `• <b>${esc(m.symbol)}</b> ${compact(m.amount_usd)} ${FLOW_WORD[m.side] ?? esc(m.side)} <i>(${esc(placeName(m.chain))})</i>`;
 
-/** Alert opted-in users to the largest new movements, at most once per pass. */
-export async function notifyMovements(movements, { minUsd = 5_000_000, max = 5 } = {}) {
-  const top = movements.filter((m) => m.amount_usd >= minUsd || (m.kind === "dex_spike" && m.amount_usd >= 250_000)).sort((a, b) => b.amount_usd - a.amount_usd).slice(0, max);
-  if (!top.length || !config.telegram.botToken) return 0;
+/** Tell people who want it about the new movements worth knowing, from every exchange and chain. */
+export async function notifyMovements(movements) {
+  if (!movements.length || !config.telegram.botToken) return 0;
+  const now = Date.now();
+  const told = Object.fromEntries(Object.entries((await loadState("moves_told")) ?? {}).filter(([, at]) => now - at < DAY));
+  const top = worthTelling(movements, told, { now });
+  if (!top.length) return 0;
+  await saveState("moves_told", { ...told, ...Object.fromEntries(top.map((m) => [coinKey(m), now])) });
   const users = (await everyone()).filter((r) => r.device_id.startsWith("tg:") && prefsOf(r.settings).notify_whales);
   const text = `🐋 <b>Big moves</b>\n${top.map(flowLine).join("\n")}`;
   // Telegram allows about 30 messages a second across all chats.
   for (let i = 0; i < users.length; i += 25) {
-    await Promise.allSettled(users.slice(i, i + 25).map((u) => sendMessage(u.device_id.slice(3), text)));
+    await Promise.allSettled(users.slice(i, i + 25).map((u) => sendMessage(u.device_id.slice(3), text, openApp("See them", "/discover/moves"))));
     if (i + 25 < users.length) await new Promise((r) => setTimeout(r, 1000));
   }
   return users.length;
@@ -73,6 +82,7 @@ Tap the button below to open the app. Paste or forward any trading signal and I'
 
 /analyze SOL – what the model thinks
 /scan solana – top movers on a chain
+/top – top performers on exchanges and every chain
 /whales – latest big movements
 /signals – recent signals
 /sources – channels you follow
@@ -206,13 +216,22 @@ Never send a key, password or recovery phrase in this chat. We will never ask fo
 
   async scan({ arg }) {
     const chain = (arg || "solana").toLowerCase();
-    const rows = await chainMovers(chain, 8);
-    if (!rows.length) return `Nothing notable on ${esc(chain)} right now.`;
-    return `<b>Top movers: ${esc(chain)}</b>\n${rows.map((t) => `• <b>${esc(t.symbol)}</b> ${usd(t.price_usd)} (${Number(t.change_24h ?? 0).toFixed(1)}%)`).join("\n")}`;
+    const found = await performers("24h", 40);
+    const rows = (chain === "cex" ? found.exchange : found.onchain.filter((t) => t.chain === chain)).slice(0, 8);
+    if (!rows.length) return `Nothing notable on ${esc(chain)} right now. Try cex, solana, base, ethereum, bsc, arbitrum, polygon or avalanche.`;
+    return `<b>Top movers: ${esc(placeName(chain))}</b>\n${rows.map((t) => `• <b>${esc(t.symbol)}</b> ${usd(t.price_usd)} (${Number(t.change_24h ?? 0).toFixed(1)}%)`).join("\n")}`;
+  },
+
+  async top() {
+    const { exchange, onchain } = await performers("24h", 20);
+    const line = (t) => `• <b>${esc(t.symbol)}</b> ${signedPct(t.change_24h)} at ${usd(t.price_usd)}`;
+    const parts = [["Exchanges", exchange.slice(0, 5)], ...[...new Set(onchain.map((t) => t.chain))].map((c) => [placeName(c), onchain.filter((t) => t.chain === c).slice(0, 3)])].filter(([, rows]) => rows.length);
+    if (!parts.length) return "No risers found right now. Try again in a few minutes.";
+    return { text: `<b>Top performers, last 24 hours</b>\n\n${parts.map(([name, rows]) => `<b>${esc(name)}</b>\n${rows.map(line).join("\n")}`).join("\n\n")}\n\nA coin that rose a lot can fall just as fast.`, ...openApp("Choose coins", "/discover") };
   },
 
   async whales() {
-    const rows = await recentMovements({ limit: 10 });
+    const rows = await recentMovements({ limit: 12 });
     return rows.length ? `<b>Latest big movements</b>\n${rows.map(flowLine).join("\n")}` : "No large movements recorded yet.";
   },
 
@@ -294,7 +313,7 @@ const ADMIN_COMMANDS = [
 ];
 
 export const BOT_COMMANDS = [
-  ["analyze", "What the model thinks of a coin"], ["scan", "Top movers on a chain"], ["whales", "Latest big movements"],
+  ["analyze", "What the model thinks of a coin"], ["scan", "Top movers on a chain"], ["top", "Top performers everywhere"], ["whales", "Latest big movements"],
   ["signals", "Recent signals"], ["sources", "Channels you follow"], ["addsource", "Follow a public channel"],
   ["auto", "Automatic trading on or off"], ["mode", "Practice or live"], ["status", "Safety and settings"],
   ["wallet", "Connect an exchange or wallet"], ["daily", "Your last 24 hours"], ["alerts", "Choose your alerts"], ["help", "Open the app and see all commands"],

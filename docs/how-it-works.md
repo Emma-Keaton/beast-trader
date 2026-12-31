@@ -200,6 +200,21 @@ if it did not exist.
 
 Keys and wallet details are never shown. Opening real-money trading stays a server setting.
 
+## Trading by itself
+
+With real money, a person can let Beast trade without asking. It then trades on the connected
+exchange and on every chain where the trading wallet holds USDC, day and night. The app says
+so before it is switched on, and tells people to fund only what they can afford to lose. The
+trading rules, the wallet's daily limit and the need for a proven strategy still apply.
+
+## Market moves
+
+Every ten minutes Beast saves the busiest pools on Solana, Base, Ethereum, BNB Chain,
+Arbitrum, Polygon and Avalanche, and the coins that moved most there and on exchanges. The
+app and the bot show the strongest of each place. The chat hears about a coin at most once in
+six hours, and about stablecoins only from $100 million. A price move is news for people; the
+strategies don't count it as money flowing in.
+
 ## Practice and real money
 
 Both take the same route: the same trading rules, the same choice of being asked first,

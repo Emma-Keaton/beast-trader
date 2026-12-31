@@ -13,6 +13,7 @@ import { UNIVERSE, listedCoins } from "./bars.js";
 import { cleanName } from "./clean.js";
 import { allMovers, pairByAddress } from "./data.js";
 import { isTokenAddress } from "./onchain/chains.js";
+import { isStable } from "./movers.js";
 
 export const WINDOWS = ["24h", "7d"];
 /** Below this much trading a day, a purchase moves the price against itself. */
@@ -21,7 +22,6 @@ const MIN_VOLUME_USD = 1_000_000;
 export const MAX_PICKS = 20;
 const MAX_EXTRA = 30;
 
-const STABLE = /^(USD.*|.*USD|DAI|FRAX|EUR.*|TUSD|PAX|PAXG|XAUT|ERC20)$/;
 const cache = new TtlCache({ max: 20, staleMs: 3600_000, name: "performers" });
 
 /** `{ SYMBOL: { name, price, change_7d } }`, largest coin first when a ticker is shared. Free and keyless. */
@@ -48,7 +48,7 @@ function weekly() {
 async function tradable() {
   const [listed, week] = await Promise.all([listedCoins(), weekly().catch((err) => (console.warn("[performers] weekly:", err.message), {}))]);
   return Object.entries(listed)
-    .filter(([s, c]) => /^[A-Z0-9]+$/.test(s) && !STABLE.test(s) && c.volume_24h >= MIN_VOLUME_USD)
+    .filter(([s, c]) => /^[A-Z0-9]+$/.test(s) && !isStable(s) && c.volume_24h >= MIN_VOLUME_USD)
     .map(([symbol, c]) => {
       // Two coins can share a ticker. If the prices disagree, it is not the same coin.
       const w = week[symbol] && Math.abs(week[symbol].price / c.price - 1) < 0.1 ? week[symbol] : null;
@@ -62,15 +62,43 @@ async function tradable() {
 
 const isDex = (chain) => CHAIN_PROFILES[chain]?.kind === "dex";
 
+/** Pools the collector saved in its last rounds. Unlike the live sweep, these cover every chain Beast trades on. */
+async function savedPools() {
+  const rows = await findRows("dex_snapshots", {}, { order: "ts.desc", limit: 1000, since: ["ts", new Date(Date.now() - 30 * 60_000).toISOString()] });
+  const seen = new Map();
+  for (const p of rows) {
+    const key = `${p.chain}:${p.address}`;
+    // Newest first, so the first row of a coin is its latest price.
+    if (!seen.has(key)) seen.set(key, {
+      symbol: p.symbol, name: p.symbol, chain: p.chain, address: p.address, source: "dexscreener", pair_address: p.pair_address, price_usd: Number(p.price_usd),
+      change_1h: Number(p.price_change_1h), change_24h: Number(p.price_change_24h), liquidity_usd: Number(p.liquidity_usd), volume_h24: Number(p.volume_usd),
+    });
+  }
+  return [...seen.values()];
+}
+
+/** The best of each chain, so one busy chain can't hide the others. */
+function acrossChains(rows, limit) {
+  const each = Math.max(2, Math.ceil(limit / 5));
+  const taken = {};
+  return rows.filter((t) => (taken[t.chain] = (taken[t.chain] ?? 0) + 1) <= each).slice(0, limit);
+}
+
 /** The biggest risers over a day or a week. On-chain coins have no weekly figure, so they appear under 24h only. */
 export async function performers(window = "24h", limit = 12) {
   const key = window === "7d" ? "change_7d" : "change_24h";
-  const best = (rows) => rows.filter((t) => t[key] > 0).sort((a, b) => b[key] - a[key]).slice(0, limit);
-  const [listed, moving] = await Promise.all([tradable(), window === "24h" ? allMovers(60).catch(() => []) : []]);
+  const best = (rows) => rows.filter((t) => t[key] > 0 && t[key] <= 1000).sort((a, b) => b[key] - a[key]);
+  const day = window === "24h";
+  let problem = null;
+  const [listed, saved, live] = await Promise.all([tradable().catch((err) => { problem = err; return []; }), day ? savedPools().catch(() => []) : [], day ? allMovers(60).catch(() => []) : []]);
+  // The live sweep knows names and icons, so its rows win.
+  const moving = [...new Map([...saved, ...live].map((t) => [`${t.chain}:${t.address}`, t])).values()];
+  // One half of the market being unreachable must not hide the other.
+  if (problem && !moving.length) throw problem;
   return {
     window,
-    exchange: best(listed),
-    onchain: best(moving.filter((t) => isDex(t.chain) && isTokenAddress(t.chain, t.address) && !STABLE.test(t.symbol) && t.liquidity_usd >= profileFor(t.chain).minLiquidityUsd)),
+    exchange: best(listed).slice(0, limit),
+    onchain: acrossChains(best(moving.filter((t) => isDex(t.chain) && isTokenAddress(t.chain, t.address) && !isStable(t.symbol) && t.liquidity_usd >= profileFor(t.chain).minLiquidityUsd)), limit),
   };
 }
 

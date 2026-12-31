@@ -126,7 +126,7 @@ export const TOPICS = {
       <>
         <p><strong>Practice</strong> uses pretend money at real prices. Nothing you own is touched. Everyone starts here.</p>
         <p><strong>Real money, I confirm each trade.</strong> The app suggests, and nothing happens until you press Confirm. Suggestions last 15 minutes.</p>
-        <p><strong>Real money, automatic.</strong> The app buys and sells alone, inside your limits.</p>
+        <p><strong>Real money, automatic.</strong> The app buys and sells alone, inside your limits, on your exchange and on every chain where your trading wallet holds USDC. It keeps going while the app is closed, so only fund what you can afford to lose.</p>
         <p>Either way, once a coin is bought, the app sells it at its stop loss, target or time limit by itself. That only works while you are in real-money mode with the exchange or wallet connected.</p>
         <p><strong>Real money unlocks</strong> when the AI's own practice trades in your account have made a profit over at least 20 finished trades and 7 days. Even then, only strategies marked Proven use it. A good record is not a promise.</p>
       </>

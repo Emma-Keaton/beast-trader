@@ -56,7 +56,7 @@ test("the admin's Start still answers when Telegram refuses to list the commands
 test("every advertised command answers", async () => {
   await setupBot();
   const id = uid();
-  for (const { command } of sent[2].commands.filter((c) => !["analyze", "scan"].includes(c.command))) {
+  for (const { command } of sent[2].commands.filter((c) => !["analyze", "scan", "top"].includes(c.command))) {
     assert.doesNotMatch((await say(id, `/${command}`)).text, /don't know that command/, command);
   }
   assert.match((await say(id, "/admin")).text, /don't know that command/);

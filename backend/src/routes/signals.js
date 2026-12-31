@@ -115,7 +115,7 @@ signalsRouter.post("/ai-signals/:id/execute", perDevice(20), ah(async (req, res)
 signalsRouter.get("/market-sources", ah(async (_req, res) => res.json(await sourceHealth())));
 
 signalsRouter.get("/money-movements", ah(async (req, res) => {
-  const kind = ["cex_trade", "cex_spike", "dex_spike", "whale_transfer", "open_bets"].includes(req.query.kind) ? req.query.kind : undefined;
+  const kind = ["cex_trade", "cex_spike", "dex_spike", "whale_transfer", "open_bets", "movers"].includes(req.query.kind) ? req.query.kind : undefined;
   const symbol = /^[A-Za-z0-9]{1,15}$/.test(req.query.symbol ?? "") ? String(req.query.symbol).toUpperCase() : undefined;
   res.json(await recentMovements({ kind, symbol }));
 }));

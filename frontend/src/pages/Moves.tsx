@@ -7,6 +7,7 @@ import { Card, Empty, SkeletonRows, cx } from "../components/ui";
 
 const KINDS = [
   { id: "", label: "Everything" },
+  { id: "movers", label: "Rising and falling" },
   { id: "cex_trade", label: "Big trades" },
   { id: "whale_transfer", label: "Big transfers" },
   { id: "open_bets", label: "Futures bets" },
@@ -20,7 +21,11 @@ const SIDE_WORDS: Record<string, string> = {
   inflow: "To an exchange",
   outflow: "Off an exchange",
   transfer: "Between wallets",
+  up: "Rising",
+  down: "Falling",
 };
+
+const CHAIN_NAMES: Record<string, string> = { solana: "Solana", base: "Base", ethereum: "Ethereum", bsc: "BNB Chain", arbitrum: "Arbitrum", polygon: "Polygon", avalanche: "Avalanche" };
 
 const EXCHANGES: Record<string, string> = { binance: "Binance", okx: "OKX", coinbase: "Coinbase", gate: "Gate.io" };
 
@@ -32,6 +37,7 @@ function describe(m: MoneyMovement, fmt: (n: number) => string): string {
     const name = (label: unknown, addr: string | null) => (typeof label === "string" && label ? label : addr ? shortAddr(addr) : "unknown");
     return `${name(d.from_label, m.from_address)} → ${name(d.to_label, m.to_address)}`;
   }
+  if (m.kind === "cex_move" || m.kind === "dex_move") return `${Number(d.price_change_pct) > 0 ? "Up" : "Down"} ${Math.abs(Number(d.price_change_pct))}% in ${d.hours === 1 ? "an hour" : "a day"}${typeof d.price === "number" ? `, now ${fmt(d.price)}` : ""}`;
   if (m.kind === "cex_trade") return `One order${EXCHANGES[m.source] ? ` on ${EXCHANGES[m.source]}` : ""}${typeof d.price === "number" ? ` at ${fmt(d.price)}` : ""}`;
   if (m.kind === "open_bets") return `Futures bets grew ${d.grew_pct}% in an hour`;
   const change = typeof d.price_change_pct === "number" ? `, price ${d.price_change_pct >= 0 ? "+" : ""}${d.price_change_pct}%` : "";
@@ -61,7 +67,7 @@ export default function Moves() {
 
   return (
     <div className="animate-fade-up space-y-4">
-      <PageHead id="moves" title="Big money" intro="Very large trades and transfers. Beast weighs these before it buys. They show what already happened, not what comes next." />
+      <PageHead id="moves" title="Big money" intro="Coins moving fast, and very large trades and transfers, on exchanges and every chain Beast trades on. They show what already happened, not what comes next." />
       {failed && <p role="alert" className="rounded-control bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">We can't reach the server right now. This page keeps trying by itself.</p>}
       <section>
         <div className="mb-3 -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0">
@@ -82,9 +88,10 @@ export default function Moves() {
                 <p className="flex items-baseline justify-between gap-3">
                   <span className="min-w-0 truncate">
                     <span className="font-semibold">{m.symbol}</span>{" "}
-                    <span className={cx("text-xs", m.side === "buy" ? "text-green-600 dark:text-bull" : m.side === "sell" ? "text-red-600 dark:text-bear" : "text-slate-500 dark:text-slate-400")}>{SIDE_WORDS[m.side] ?? m.side}</span>
+                    <span className={cx("text-xs", m.side === "buy" || m.side === "up" ? "text-green-600 dark:text-bull" : m.side === "sell" || m.side === "down" ? "text-red-600 dark:text-bear" : "text-slate-500 dark:text-slate-400")}>{SIDE_WORDS[m.side] ?? m.side}</span>
+                    <span className="ml-1.5 text-xs text-slate-500 dark:text-slate-400">{m.chain === "cex" ? "on exchanges" : `on ${CHAIN_NAMES[m.chain] ?? m.chain}`}</span>
                   </span>
-                  <span className="tnum shrink-0 font-mono font-semibold">{fmtCompact(Number(m.amount_usd))}</span>
+                  <span className="tnum shrink-0 font-mono font-semibold">{m.kind.endsWith("_move") ? `${Number(m.detail?.price_change_pct) > 0 ? "+" : ""}${m.detail?.price_change_pct}%` : fmtCompact(Number(m.amount_usd))}</span>
                 </p>
                 <p className={cx(caption, "mt-0.5 flex justify-between gap-3")}>
                   <span className="min-w-0">{describe(m, fmt)}</span>

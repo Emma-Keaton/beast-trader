@@ -111,7 +111,7 @@ export interface AiSignal {
 
 export interface MoneyMovement {
   id: string;
-  kind: "cex_trade" | "cex_spike" | "dex_spike" | "whale_transfer" | "open_bets";
+  kind: "cex_trade" | "cex_spike" | "dex_spike" | "whale_transfer" | "open_bets" | "cex_move" | "dex_move";
   symbol: string;
   chain: string;
   side: string;

@@ -60,7 +60,7 @@ export const JOBS = {
     return pollSources({ onResult: notifySignal });
   },
   flow: () => flow(["cex", "okx", "coinbase", "gate", "futures", "ethereum", "solana"]),
-  dex: () => flow(["dex"]),
+  dex: () => flow(["dex", "movers"]),
   daily: sendDailySummaries,
   /** Sells at the stop, target or time limit: practice, on-chain and exchange. */
   positions: async () => {

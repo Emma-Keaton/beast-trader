@@ -80,6 +80,7 @@ export function FundingGuide({ chains, solana, evm, chain, onChain }: { chains: 
 
   return (
     <div className="space-y-5">
+      <p className="rounded-control bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">Only add what you can afford to lose. If you let Beast trade by itself, it can use all the USDC here, on every chain you fund, up to your limits.</p>
       <div>
         <label htmlFor="fund-chain" className="field-label">Which network do you want to trade on?</label>
         <select id="fund-chain" className="input" value={c.key} onChange={(e) => onChain(e.target.value)}>

@@ -15,6 +15,7 @@ import { fetchTopPairs, MIN_POOL_LIQUIDITY_USD, rankAndFilter } from "./dexwatch
 import { collectOnce as collectWhaleFlows } from "./whalewatch.js";
 import { UNIVERSE, listedCoins } from "./bars.js";
 import { TRADES, openInterest } from "./venues.js";
+import { priceMove, strongest } from "./movers.js";
 
 const BN = "https://data-api.binance.vision/api/v3";
 const ETH_RPC = process.env.ETH_RPC_URL || "https://ethereum-rpc.publicnode.com";
@@ -322,7 +323,20 @@ async function dexFlow() {
   // Each chain may fail alone. All of them failing is an outage, and must show as one.
   if (!pairs.length) throw new Error("no pool data from any chain");
   await insertRows("dex_snapshots", pairs.map((p) => ({ ...p, ts })));
-  return pairs.map((p) => dexSpike(p)).filter(Boolean);
+  const moves = pairs.map((p) => priceMove({
+    symbol: p.symbol, chain: p.chain, address: p.address, pool: p.pair_address, price: p.price_usd, volume: p.volume_usd,
+    liquidity: p.liquidity_usd, change_1h: p.price_change_1h, change_24h: p.price_change_24h,
+  })).filter(Boolean);
+  return [...pairs.map((p) => dexSpike(p)).filter(Boolean), ...strongest(moves)];
+}
+
+/** Exchange coins that rose or fell a lot in a day. */
+async function moverFlow() {
+  const moves = Object.entries(await listedCoins())
+    .filter(([s]) => /^[A-Z0-9]+$/.test(s))
+    .map(([symbol, c]) => priceMove({ symbol, chain: "cex", price: c.price, volume: c.volume_24h, change_24h: c.change_24h }))
+    .filter(Boolean);
+  return strongest(moves, { up: 6, down: 3 });
 }
 
 /* ── wallets ──────────────────────────────────────────────────────────────── */
@@ -447,7 +461,7 @@ async function solanaFlow() {
 
 /* ── one pass ─────────────────────────────────────────────────────────────── */
 
-const FEEDS = { cex: cexFlow, okx: () => venueFlow("okx"), coinbase: () => venueFlow("coinbase"), gate: gateFlow, futures: futuresFlow, dex: dexFlow, ethereum: ethereumFlow, solana: solanaFlow };
+const FEEDS = { cex: cexFlow, okx: () => venueFlow("okx"), coinbase: () => venueFlow("coinbase"), gate: gateFlow, movers: moverFlow, futures: futuresFlow, dex: dexFlow, ethereum: ethereumFlow, solana: solanaFlow };
 
 /**
  * Collect the named feeds and return only movements not seen before.
@@ -488,7 +502,13 @@ export async function sourceHealth(now = Date.now()) {
     .map(([id, name]) => ({ id, name, ok: Boolean(seen[id]?.ok_at) && now - Date.parse(seen[id].ok_at) < 30 * 60_000, last: seen[id]?.ok_at ?? null }));
 }
 
+const MOVES = ["cex_move", "dex_move"];
+const ALL_KINDS = [...MOVES, "cex_trade", "open_bets", "cex_spike", "dex_spike", "whale_transfer"];
+
+/** The latest moves. Wallet transfers outnumber everything else, so without a kind each gets its own share. */
 export async function recentMovements({ kind, symbol, limit = 100 } = {}) {
-  const where = { ...(kind ? { kind } : {}), ...(symbol ? { symbol } : {}) };
-  return findRows("money_movements", where, { order: "ts.desc", limit });
+  const ask = (k, n) => findRows("money_movements", { kind: k, ...(symbol ? { symbol } : {}) }, { order: "ts.desc", limit: n });
+  const kinds = kind === "movers" ? MOVES : kind ? [kind] : ALL_KINDS;
+  const lists = await Promise.all(kinds.map((k) => ask(k, kinds.length > 1 ? Math.ceil(limit / (k === "whale_transfer" ? 15 : 6)) : limit)));
+  return lists.flat().sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts)).slice(0, limit);
 }
