@@ -74,7 +74,8 @@ then runs by itself.
 ### Weekly training
 
 This trains the strategies on every coin, for free, on GitHub. In the repository, open
-**Settings > Secrets and variables > Actions** and add two secrets, with the values from step 1:
+**Settings > Secrets and variables > Actions** (or run `npm run github:secrets` in `backend/`,
+which does all of this with the sign-in `git push` uses) and add two secrets, with the values from step 1:
 `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. Then open **Actions > Weekly training > Run
 workflow**. After that it runs every Sunday.
 
@@ -129,20 +130,20 @@ only swap in it. Privy's free plan has monthly user and signature limits; check 
 on privy.io before inviting many people.
 
 1. Create an account and an app at dashboard.privy.io.
-2. Under login methods, switch on **Email** and **Telegram**. Telegram asks for the
-   bot's name and token from step 5. Also switch on its seamless authentication, so
-   people inside Telegram are signed in without a prompt.
+2. Under login methods, switch on **Email** and **Telegram**. Telegram asks for a client
+   id and secret: get them in @BotFather, in the bot's web login settings, and add
+   `https://auth.privy.io/api/v1/oauth/callback` as an allowed address there. Also switch
+   on seamless authentication, so people inside Telegram are signed in without a prompt.
 3. Under allowed domains, add the web app's address, `https://web.telegram.org` and
    `http://web.telegram.org`.
-4. On your own computer, in `backend/`, with the app id and secret from Privy's
-   settings page set as `PRIVY_APP_ID` and `PRIVY_APP_SECRET`:
+4. On your own computer, in `backend/`:
 
         npm run privy:setup
 
-   It creates the server's key and the two swap-only rules, and writes two files
-   that git ignores.
-5. Copy the six lines of `backend/.env.privy` into the backend's variables on Vercel
-   and redeploy.
+   It asks for the app id and secret from Privy's settings page, creates the server's key
+   and the two swap-only rules, and keeps both in files that git ignores.
+5. The same command saves the six settings on Vercel and deploys again. It needs
+   `vercel login`. If it stops halfway, run it again.
 6. Move the key in `backend/privy-owner-secrets.txt` to a password manager and delete
    the file. It is the only key that can change the rules. Never put it on Vercel.
 7. If the database was set up earlier, run `supabase/schema.sql` and `supabase/cron.sql`

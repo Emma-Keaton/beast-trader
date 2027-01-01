@@ -123,7 +123,7 @@ function solRpc({ method }) {
   if (method === "getAccountInfo") return { value: w.account ?? null };
   if (method === "getBalance") return { value: 50_000_000 };
   if (method === "getTokenSupply") return { value: { decimals: 5 } };
-  if (method === "getTokenAccountsByOwner") return { value: [{ account: { data: { parsed: { info: { tokenAmount: { amount: RECORDED.inAmount } } } } } }] };
+  if (method === "getMultipleAccounts") return { value: [{ data: { parsed: { info: { tokenAmount: { amount: RECORDED.inAmount } } } } }, null] };
   const row = (mint, amount) => ({ owner: SOL.address, mint, uiTokenAmount: { amount: String(amount) } });
   return { meta: { err: null, preTokenBalances: [row(RECORDED.inputMint, RECORDED.inAmount)], postTokenBalances: [row(RECORDED.outputMint, 500_000_000)] } };
 }

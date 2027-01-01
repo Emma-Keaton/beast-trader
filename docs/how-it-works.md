@@ -207,6 +207,16 @@ exchange and on every chain where the trading wallet holds USDC, day and night. 
 so before it is switched on, and tells people to fund only what they can afford to lose. The
 trading rules, the wallet's daily limit and the need for a proven strategy still apply.
 
+## New coins
+
+Once an hour Beast searches all seven chains for pools opened in the last two weeks
+(DexPaprika, free), and every ten minutes it refreshes their prices (DexScreener, free). A coin
+is listed under **Discover** only when it is at least an hour old, its first pool is no older
+than two weeks, its pool is deep enough for that chain and really traded in, it does not copy a listed coin's
+ticker, and GoPlus finds nothing wrong with its
+contract. The on-chain strategy looks at the same list and must still see a good moment. A
+clean check is no promise: most new coins lose nearly all their value.
+
 ## Market moves
 
 Every ten minutes Beast saves the busiest pools on Solana, Base, Ethereum, BNB Chain,

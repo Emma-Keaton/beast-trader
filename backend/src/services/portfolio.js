@@ -95,9 +95,11 @@ export async function portfolio(deviceId, { priceOf = priceNow, cashOf } = {}) {
   return { mode, connected: true, ...shown, max_trade_usd: { cex: most("cex"), dex: most("dex") } };
 }
 
+export const tooSmall = (amount) => (typeof amount === "number" && amount >= 5 ? null : "The smallest trade is $5.");
+
 /** Why an amount the person typed can't be used, or null. */
 export async function amountProblem(deviceId, settings, amount, venue) {
-  if (typeof amount !== "number" || !(amount >= 5)) return "The smallest trade is $5.";
+  if (tooSmall(amount)) return tooSmall(amount);
   const most = maxTradeUsd(settings, venue);
   if (amount > most) return `Your trading rules allow up to $${most.toLocaleString("en-US", { maximumFractionDigits: 2 })} in one trade.`;
   if (modeOf(settings) === "paper" && amount > (await practiceCash(deviceId, settings))) return "You don't have that much practice money free.";

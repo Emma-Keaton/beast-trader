@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Compass, Search, TrendingUp, X } from "lucide-react";
 import { api, type Performers, type Period, type Token, type WatchlistItem } from "../lib/api";
 import { TokenCard } from "../components/TokenCard";
+import { NewCoins } from "../components/NewCoins";
 import { PageHead } from "../components/Section";
 import { Empty, SkeletonRows, cx } from "../components/ui";
 
@@ -159,6 +160,8 @@ export default function Markets() {
                 </div>
               )}
             </section>
+
+            <NewCoins grid={(coins) => grid(coins)} />
 
             <section>
               <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-600 dark:text-slate-300">

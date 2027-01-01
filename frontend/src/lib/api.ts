@@ -297,6 +297,13 @@ export interface Performers {
   onchain: Token[];
 }
 
+/** Coins up to two weeks old. `unsafe` were left out because they failed the safety check. */
+export interface NewCoins {
+  at: string | null;
+  unsafe: number;
+  coins: Token[];
+}
+
 export const api = {
   marketSources: () => request<{ id: string; name: string; ok: boolean; last: string | null }[]>("/api/market-sources"),
   progress: () => request<Progress>("/api/progress"),
@@ -307,6 +314,7 @@ export const api = {
   disconnectExchange: (id: string) => request<{ settings: DeviceSettings; open_positions: number }>(`/api/exchanges/${encodeURIComponent(id)}`, { method: "DELETE" }),
   trending: () => request<Token[]>("/api/markets/trending"),
   performers: (window: Period) => request<Performers>(`/api/markets/performers?window=${window}`),
+  newCoins: () => request<NewCoins>("/api/markets/new"),
   chains: () => request<ChainVolume[]>("/api/markets/chains"),
   fx: () => request<FxRates>("/api/fx"),
   search: (q: string) => request<Token[]>(`/api/markets/search?q=${encodeURIComponent(q)}`),
@@ -490,6 +498,8 @@ export interface Token {
   change_24h?: number | null;
   change_1h?: number | null;
   change_7d?: number | null;
+  /** When the coin's first pool opened. Only new coins carry it. */
+  born_at?: string;
   /** One of the coins the AI trades without being asked. */
   by_default?: boolean;
   chain?: string | null;

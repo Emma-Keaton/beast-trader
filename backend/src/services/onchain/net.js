@@ -1,4 +1,5 @@
 /** Small JSON client and chain reads for the trading wallet. */
+import crypto from "node:crypto";
 import { config } from "../../config.js";
 import { CHAINS } from "./chains.js";
 
@@ -60,10 +61,52 @@ const evmRead = async (chain, to, data) => {
 export const allowance = (chain, token, owner, spender) => evmRead(chain, token, `0xdd62ed3e${word(owner)}${word(spender)}`);
 export const approveData = (spender, raw) => `0x095ea7b3${word(spender)}${word(raw.toString(16))}`;
 
+const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+const toBytes = (address) => {
+  let n = 0n;
+  for (const c of address) n = n * 58n + BigInt(B58.indexOf(c));
+  return Buffer.from(n.toString(16).padStart(64, "0"), "hex");
+};
+const toAddress = (bytes) => {
+  let n = BigInt(`0x${bytes.toString("hex")}`);
+  let s = "";
+  for (; n > 0n; n /= 58n) s = B58[Number(n % 58n)] + s;
+  return "1".repeat(bytes.findIndex(Boolean)) + s;
+};
+
+const P = 2n ** 255n - 19n;
+const mod = (n) => ((n % P) + P) % P;
+const power = (base, exponent) => {
+  let out = 1n;
+  for (let b = mod(base), e = exponent; e > 0n; e >>= 1n, b = mod(b * b)) if (e & 1n) out = mod(out * b);
+  return out;
+};
+const D = mod(-121665n * power(121666n, P - 2n));
+/** Could these bytes be a public key? An address owned by a program never can. */
+function onCurve(bytes) {
+  const y = BigInt(`0x${Buffer.from(bytes).reverse().toString("hex")}`) & (2n ** 255n - 1n);
+  const x2 = mod((y * y - 1n) * power(D * y * y + 1n, P - 2n));
+  return x2 === 0n || power(x2, (P - 1n) / 2n) === 1n;
+}
+
+const TOKEN_PROGRAMS = ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"];
+const ACCOUNT_PROGRAM = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+/** Where a Solana wallet keeps one token. Worked out here, because free services refuse to search for it. */
+export function tokenAccount(owner, mint, program = TOKEN_PROGRAMS[0]) {
+  for (let bump = 255; bump >= 0; bump--) {
+    const hash = crypto.createHash("sha256")
+      .update(Buffer.concat([toBytes(owner), toBytes(program), toBytes(mint), Buffer.from([bump]), toBytes(ACCOUNT_PROGRAM), Buffer.from("ProgramDerivedAddress")]))
+      .digest();
+    if (!onCurve(hash)) return toAddress(hash);
+  }
+  throw new Error("no token account address");
+}
+
 export async function tokenBalance(chain, token, owner) {
   if (CHAINS[chain].kind === "evm") return evmRead(chain, token, `0x70a08231${word(owner)}`);
-  const r = await rpc(chain, "getTokenAccountsByOwner", [owner, { mint: token }, { encoding: "jsonParsed", commitment: "confirmed" }]);
-  return (r?.value ?? []).reduce((t, a) => t + BigInt(a.account.data.parsed.info.tokenAmount.amount), 0n);
+  const r = await rpc(chain, "getMultipleAccounts", [TOKEN_PROGRAMS.map((p) => tokenAccount(owner, token, p)), { encoding: "jsonParsed", commitment: "confirmed" }]);
+  if (!Array.isArray(r?.value)) throw new Error("the balance could not be read");
+  return r.value.reduce((t, a) => t + BigInt(a?.data?.parsed?.info?.tokenAmount?.amount ?? 0), 0n);
 }
 
 export async function nativeBalance(chain, owner) {

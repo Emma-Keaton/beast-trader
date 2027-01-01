@@ -45,7 +45,8 @@ import { syncSafety } from "../services/safety.js";
 import { costOf } from "../ml/lab/record.js";
 import { practiceRecord } from "../services/practice.js";
 import { PRACTICE, restartPractice } from "../services/practiceAccount.js";
-import { amountProblem, portfolio } from "../services/portfolio.js";
+import { amountProblem, portfolio, tooSmall } from "../services/portfolio.js";
+import { newCoins } from "../services/newcoins.js";
 import { MAX_PICKS, WINDOWS, performers, pickProblem, searchListed } from "../services/performers.js";
 import { STRATEGY_IDS } from "../ml/lab/strategies.js";
 
@@ -188,6 +189,11 @@ publicRouter.get("/markets/performers", market(async (req, res) => {
   const window = String(req.query.window ?? "24h");
   if (!WINDOWS.includes(window)) return res.status(400).json({ error: `window must be one of: ${WINDOWS.join(", ")}` });
   res.json(await performers(window));
+}));
+
+/** Coins up to two weeks old, on every chain, that passed the safety check. */
+publicRouter.get("/markets/new", market(async (_req, res) => {
+  res.json(await newCoins());
 }));
 
 publicRouter.get("/markets/search", market(async (req, res) => {
@@ -531,6 +537,7 @@ deviceRouter.post("/trades/execute", perUser(10), ah(async (req, res) => {
   if (wrong) return res.status(400).json({ error: wrong });
   // Checked exactly: anything that was not LONG used to be treated as a sale.
   if (signal !== "LONG" && signal !== "SHORT") return res.status(400).json({ error: "signal must be LONG or SHORT" });
+  if (amount !== undefined && signal === "LONG" && tooSmall(amount)) return res.status(400).json({ error: tooSmall(amount) });
   const snapshot = await marketSnapshot({ symbol, chain, address: typeof address === "string" && address ? address : undefined });
   if (!snapshot?.price_usd) return res.status(404).json({ error: "We couldn't find that coin's price." });
   const settings = (await getSettings(req.deviceId)) || {};

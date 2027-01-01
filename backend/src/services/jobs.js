@@ -6,6 +6,7 @@ import { blockedUsers } from "./access.js";
 import { runOnce } from "./poller.js";
 import { runAutoExecutor } from "./autoexec.js";
 import { collectFlow } from "./marketflow.js";
+import { collectNewCoins } from "./newcoins.js";
 import { pollSources } from "./signals/sources.js";
 import { notifyMovements, notifySignal, sendDailySummaries, setupBot } from "./telegram.js";
 import { syncSafety } from "./safety.js";
@@ -60,7 +61,13 @@ export const JOBS = {
     return pollSources({ onResult: notifySignal });
   },
   flow: () => flow(["cex", "okx", "coinbase", "gate", "futures", "ethereum", "solana"]),
-  dex: () => flow(["dex", "movers"]),
+  dex: async () => {
+    const [moves, fresh] = await Promise.all([
+      flow(["dex", "movers"]),
+      collectNewCoins().catch((err) => (console.warn("[new] failed:", err.message), { error: err.message })),
+    ]);
+    return { ...moves, new_coins: fresh };
+  },
   daily: sendDailySummaries,
   /** Sells at the stop, target or time limit: practice, on-chain and exchange. */
   positions: async () => {

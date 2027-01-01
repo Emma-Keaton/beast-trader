@@ -7,6 +7,12 @@ import { BuyModal } from "./Money";
 import { useToast } from "./Toast";
 import { Card, ChainBadge, CoinLogo, DeltaPill, StarButton, cx } from "./ui";
 
+function ageOf(born: string) {
+  const hours = Math.max(1, Math.floor((Date.now() - Date.parse(born)) / 3600_000));
+  const [n, unit] = hours < 24 ? [hours, "hour"] : [Math.floor(hours / 24), "day"];
+  return `${n} ${unit}${n === 1 ? "" : "s"} old`;
+}
+
 // Card hover lives in css; kept here to avoid duplicate class strings
 export function TokenCard({
   token,
@@ -78,6 +84,7 @@ export function TokenCard({
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           <DeltaPill value={period === "7d" ? token.change_7d : token.change_24h} />
           <ChainBadge chain={token.chain} source={token.source} />
+          {token.born_at && <span className="chip bg-amber-500/15 text-amber-800 dark:text-amber-300">{ageOf(token.born_at)}</span>}
           {token.liquidity_usd != null && (
             <span className="chip bg-slate-500/10 text-slate-500 dark:text-slate-400">
               {fmtCompact(token.liquidity_usd)} to trade with
