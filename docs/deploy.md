@@ -130,7 +130,8 @@ only swap in it. Privy's free plan has monthly user and signature limits; check 
 on privy.io before inviting many people.
 
 1. Create an account and an app at dashboard.privy.io.
-2. Under login methods, switch on **Email** and **Telegram**. Telegram asks for a client
+2. Under login methods, switch on **Telegram** and switch the others off. No email or SMTP
+   is needed. Telegram asks for a client
    id and secret: get them in @BotFather, in the bot's web login settings, and add
    `https://auth.privy.io/api/v1/oauth/callback` as an allowed address there. Also switch
    on seamless authentication, so people inside Telegram are signed in without a prompt.

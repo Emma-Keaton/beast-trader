@@ -34,7 +34,7 @@ export const TOPICS = {
         <p>Beast trades on-chain coins from a separate trading wallet. Phantom, MetaMask and your other wallets are never connected to the app. You only send money from them.</p>
         <Steps
           items={[
-            <><strong>Create your trading wallet.</strong> Sign in with Telegram or email on the Trading wallet page. There is nothing to install and no recovery phrase to write down.</>,
+            <><strong>Create your trading wallet.</strong> Continue with Telegram on the Trading wallet page. There is nothing to install and no recovery phrase to write down.</>,
             <><strong>Add money.</strong> Copy your trading wallet's address and send it a small amount of USDC from the wallet or exchange you already use. Add a little of the network's own coin (such as SOL) for fees.</>,
             <><strong>Connect it to Beast Trader.</strong> Give the app permission to swap coins. It cannot send your money to anyone.</>,
             <><strong>Go live.</strong> Choose whether you confirm each trade or let the app trade alone, then switch from practice to real money under Trading rules.</>,

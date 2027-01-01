@@ -13,7 +13,8 @@ import { CopyAddress, FundingGuide } from "./funding";
 import { WithdrawForm } from "./withdraw";
 
 const CONFIG: PrivyClientConfig = {
-  loginMethods: ["telegram", "email"],
+  // The same account people already use for the app, so there is no code to wait for.
+  loginMethods: ["telegram"],
   appearance: { theme: "dark", accentColor: "#14b8a6", landingHeader: "Your trading wallet" },
   embeddedWallets: { ethereum: { createOnLogin: "users-without-wallets" }, solana: { createOnLogin: "users-without-wallets" } },
   supportedChains: [base, arbitrum, bsc, polygon, avalanche, mainnet],
@@ -155,7 +156,7 @@ function Flow({ view, reload }: Props) {
   }
 
   const signIn = (
-    <button type="button" className="btn-primary" disabled={!ready} onClick={() => login()}>{ready ? "Sign in with Telegram or email" : "Loading"}</button>
+    <button type="button" className="btn-primary" disabled={!ready} onClick={() => login()}>{ready ? "Continue with Telegram" : "Loading"}</button>
   );
 
   return (
@@ -175,6 +176,7 @@ function Flow({ view, reload }: Props) {
             <p>Your wallet is ready. It has one address for Solana and one for all the other networks.</p>
             <div><p className="field-label">Solana</p><CopyAddress address={solana!} /></div>
             <div><p className="field-label">Ethereum, Base, BNB Chain, Arbitrum, Polygon, Avalanche</p><CopyAddress address={evm!} /></div>
+            <p><strong>Keep a backup.</strong> If you lose your Telegram account, only the private keys can open this wallet. Before you add money, copy both under Withdraw and wallet options below, and store them somewhere safe and offline.</p>
           </>
         ) : authenticated ? (
           <>
@@ -183,8 +185,8 @@ function Flow({ view, reload }: Props) {
           </>
         ) : (
           <>
-            <p>Sign in once and your wallet is created for you. There is nothing to install and no recovery phrase to write down.</p>
-            <p>You will need the same Telegram account or email to get back in, so use one you will keep.</p>
+            <p>Continue with your Telegram account and your wallet is created for you. There is nothing to install, no email and no recovery phrase.</p>
+            <p>Your Telegram account is the way back in, so turn on two-step verification in Telegram's privacy settings.</p>
             {signIn}
           </>
         )}
