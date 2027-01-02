@@ -120,6 +120,24 @@ export const TOPICS = {
       </>
     ),
   },
+  aikey: {
+    title: "How do I get an API key?",
+    body: (
+      <>
+        <p>An API key is a long password that lets Beast ask your AI provider a question for you.</p>
+        <Steps
+          items={[
+            <>Choose a provider. Those marked with a free plan or free models can be used without paying.</>,
+            <>Press <strong>Get a key</strong>, sign in on the provider's website, and create a new key.</>,
+            <>Copy it straight away. Most providers show it only once.</>,
+            <>Paste it here and press <strong>Test and connect</strong>.</>,
+          ]}
+        />
+        <p>Beast asks one question a week, so a free plan is enough. Testing a model also takes one small question. If your provider lets you set a spending limit for the key, set a low one.</p>
+        <p><strong>Ollama on your own computer:</strong> Beast runs on the internet and can't see your computer. Use Ollama Cloud, or give your own server a public https address and choose "My own Ollama or another address". Protect that address with a key.</p>
+      </>
+    ),
+  },
   live: {
     title: "Practice, confirm, or automatic?",
     body: (

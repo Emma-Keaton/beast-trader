@@ -213,6 +213,7 @@ const JOB: Record<string, [name: string, does: string]> = {
   dex: ["Scan on-chain coins", "Looks for unusual activity"],
   autoexec: ["Find and place trades", "The AI's own purchases"],
   improve: ["Learn from results", "Rebuilds the strategies"],
+  ideas: ["AI model ideas", "Checks the AI models people connected and asks each for new rules once a week"],
   daily: ["Send daily summaries", "One message to each user"],
 };
 const often = (min: number) => (min === 1 ? "every minute" : min < 60 ? `every ${min} min` : min < 1440 ? `every ${min / 60} hours` : "once a day");

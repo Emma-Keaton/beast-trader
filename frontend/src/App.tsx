@@ -17,6 +17,7 @@ import ProposalsPage from "./pages/Proposals";
 import { FinishedTrades, OpenTrades, TradesLayout } from "./pages/Trades";
 import Account from "./pages/account/Account";
 import AppSettings from "./pages/account/AppSettings";
+import AiModel from "./pages/account/AiModel";
 import Exchanges from "./pages/account/Exchanges";
 import HelpPage from "./pages/account/HelpPage";
 import Rules from "./pages/account/Rules";
@@ -70,6 +71,7 @@ export default function App() {
             <Route path="/account" element={<Account />} />
             <Route path="/account/wallet" element={<WalletPage />} />
             <Route path="/account/exchanges" element={<Exchanges />} />
+            <Route path="/account/ai" element={<AiModel />} />
             <Route path="/account/rules" element={<Rules />} />
             <Route path="/account/app" element={<AppSettings />} />
             <Route path="/account/help" element={<HelpPage />} />

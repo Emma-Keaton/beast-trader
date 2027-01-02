@@ -66,6 +66,12 @@ export const FEATURES = [
     use: "Follow the steps on the page. Never tick the withdrawals box.",
   },
   {
+    id: "ai-model", path: "/account/ai", title: "AI model",
+    what: "Connect an AI model of your own, free or paid, that suggests new trading strategies.",
+    how: "Once a week it gets one question with Beast's list of market signals, and how earlier ideas did in tests. Its suggestions must pass the same tests as every other strategy. It never sees your name, money or trades, and can't trade.",
+    use: "Choose a provider, paste a key, and pick one of the models that pass the test. Beast works without it too.",
+  },
+  {
     id: "rules", path: "/account/rules", title: "Trading rules",
     what: "Practice or real money, how much risk to take, and whether Beast asks you first.",
     how: "Practice follows the same rules as real money, so you learn the real thing. Real money stays locked until your practice trades have made a profit. You can go back to practice at any time.",

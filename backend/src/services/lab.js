@@ -12,13 +12,13 @@
 import { predictProbability } from "../ml/logistic.js";
 import { runOnnx, toOnnx } from "../ml/onnx.js";
 import { build, isChoosy } from "../ml/lab/build.js";
-import { costOf, judge } from "../ml/lab/record.js";
+import { againstBitcoin, costOf, judge } from "../ml/lab/record.js";
 import { BAR_MS, FEATURES, STRATEGIES, STRATEGY_IDS, WARMUP, featuresAt, isInvented, levels, series, strategyOf, wants } from "../ml/lab/strategies.js";
 import { describe, ruleId, validRule } from "../ml/lab/inventor.js";
 import { profileFor } from "../ml/chains.js";
 import { TtlCache } from "../core/cache.js";
 import { everyRow, findRows, insertNew, insertRow, loadState, saveState, updateWhere } from "../store.js";
-import { UNIVERSE, listedCoins, market, moodHistory } from "./bars.js";
+import { UNIVERSE, bitcoinYear, listedCoins, market, moodHistory } from "./bars.js";
 import { listedTicker, pairByAddress } from "./data.js";
 import { isStable } from "./movers.js";
 import { pickedCoins, savedPools, watchList } from "./performers.js";
@@ -163,7 +163,7 @@ export async function learn({ force = false, history, mood, built: ready, now = 
       report[id] = "the weekly training builds the next version";
       continue;
     }
-    if (active && !force && !firstWide && !(age > 7 * DAY && fresh >= 10) && !(age > 21 * DAY)) {
+    if (active && !force && !firstWide && !ready?.[id]?.improved && !(age > 7 * DAY && fresh >= 10) && !(age > 21 * DAY)) {
       report[id] = "up to date";
       continue;
     }
@@ -224,7 +224,7 @@ export async function adopt(made = {}, now = Date.now()) {
     }
     for (const t of await findRows("strategy_versions", { strategy: v.strategy, status: "testing" }, { limit: 5 })) await setStatus(t, "testing", "retired");
     await setStatus(v, "active", "retired");
-    out.retired.push(describe(v.params).name);
+    out.retired.push(describe(v.params, v.strategy).name);
   }
   for (const [id, built] of Object.entries(made)) {
     const rule = validRule(built?.params);
@@ -477,18 +477,24 @@ export function standings() {
       const v = active.find((x) => x.strategy === id);
       const invented = isInvented(id);
       const { practiceOnly = false, arbitrage = false, choosy = false } = strategyOf(id);
-      const { name, plain } = invented ? describe(v.params) : STRATEGIES[id];
+      const { name, plain } = invented ? describe(v.params, id) : STRATEGIES[id];
       if (!v) return { id, name, plain, level: "preparing", missing: [], open: 0 };
+      const changed = v.params?.changes ?? [];
       const [practice, open] = await Promise.all([settledOf(v.id), findRows("lab_trades", { version_id: v.id, status: "open" }, { limit: 500 })]);
       return {
         id, name, plain,
-        ...judge({ practice, heldOut: v.backtest?.returns ?? [], practiceOnly: practiceOnly || v.source === "imported", chosen: invented }),
+        ...judge({ practice, heldOut: v.backtest?.returns ?? [], practiceOnly: practiceOnly || v.source === "imported", chosen: invented || changed.length > 0 }),
+        /** What the improver changed. It was picked for its results on past prices, so only practice can vouch for it. */
+        changes: changed,
         by_ai: invented,
         arbitrage,
         practice_only: practiceOnly,
         /** It scores every coin, and has not seen enough endings to begin. */
         collecting: choosy && !v.model && !v.onnx,
         open: open.filter((t) => !t.skipped_reason).length,
+        /** Bitcoin over the same hours as its trades on past prices. */
+        bitcoin_held_out: v.backtest?.held_out_btc ?? null,
+        ended: practice.map((t) => ({ from: Date.parse(t.opened_at), to: Date.parse(t.settled_at), ret: Number(t.return_pct) })),
         version: { id: v.id, since: v.activated_at, model: Boolean(v.model || v.onnx), onnx: Boolean(v.onnx), filters: Number(v.threshold) > 0, trained_on: v.backtest?.trained_on ?? null, source: v.source },
         trial: testing.some((x) => x.strategy === id),
       };
@@ -524,8 +530,11 @@ async function blockedRecord() {
   return { evidence: part(rows.filter((t) => t.skipped_reason !== UNLIKELY)), model: part(rows.filter((t) => t.skipped_reason === UNLIKELY)), tips: await refusedTips() };
 }
 
+/** Fewer finished trades than this say nothing beside Bitcoin. */
+const FEW = 5;
+
 export async function report() {
-  const [strategies, sources, blocked, last, recent, arbitrage, writing, watch] = await Promise.all([
+  const [strategies, sources, blocked, last, recent, arbitrage, writing, watch, btc, improving] = await Promise.all([
     standings(),
     sourceRecord(),
     blockedRecord(),
@@ -534,13 +543,17 @@ export async function report() {
     arbitrageView(),
     loadState("inventor"),
     watching(),
+    bitcoinYear(),
+    loadState("improver"),
   ]);
   const active = new Set(strategies.map((s) => s.version?.id));
   const { referee = null, users_trades = 0, at = null } = await brain();
   return {
-    strategies,
+    strategies: strategies.map(({ ended = [], ...s }) => ({ ...s, bitcoin: ended.length >= FEW ? againstBitcoin(ended, btc) : null })),
     arbitrage,
     watching: watch,
+    /** What the last round of improving them tried. */
+    improving: improving ? { at: improving.at, tried: improving.tried, started: improving.better.filter((b) => b.started).map((b) => b.name) } : null,
     /** What the last round of writing strategies tried. */
     writing: writing ? { at: writing.at, tried: writing.tried, checked: writing.checked, added: writing.added } : null,
     referee: { at, users_trades, has_vote: Boolean(referee?.helps), record: referee?.record ?? null },

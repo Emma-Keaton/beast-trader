@@ -47,6 +47,11 @@ export async function alertTrouble(deviceId, o) {
   await alert(deviceId, `⚠️ <b>${esc(o.symbol)} was not sold</b>\n${esc(o.note)}\nThe app keeps trying every minute.`, openApp("See the trade", "/trades/open"));
 }
 
+/** Something is wrong with the AI model this person connected. */
+export async function alertModel(deviceId, text) {
+  await alert(deviceId, `⚠️ <b>Your AI model stopped working</b>\n${esc(text)}\nTrading goes on as usual. Only its weekly ideas are missing.`, openApp("Fix it", "/account/ai"));
+}
+
 export async function alertProposal(deviceId, p) {
   await alert(deviceId, `✍️ <b>A trade is waiting for you</b>\n${esc(p.side)} <b>${esc(p.symbol)}</b> · ${usd(p.notional_usd)} of ${p.plan?.mode === "paper" ? "practice" : "REAL"} money\nIt expires in about 15 minutes.`, openApp("Review it", "/trades"));
 }

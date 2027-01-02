@@ -48,6 +48,7 @@ import { practiceRecord } from "../services/practice.js";
 import { PRACTICE, restartPractice } from "../services/practiceAccount.js";
 import { amountProblem, portfolio, tooSmall } from "../services/portfolio.js";
 import { newCoins } from "../services/newcoins.js";
+import * as aiModel from "../services/aimodel/index.js";
 import { withHome } from "../services/homechain.js";
 import { MAX_PICKS, WINDOWS, performers, pickProblem, searchListed } from "../services/performers.js";
 import { strategyOf } from "../ml/lab/strategies.js";
@@ -690,6 +691,13 @@ deviceRouter.delete("/exchanges/:id", ah(async (req, res) => {
   res.json({ settings: maskSettings(saved), open_positions: held.length });
 }));
 
+/* The person's own AI model. The key goes in once and never comes back out. */
+deviceRouter.get("/ai-model", ah(async (req, res) => res.json(await aiModel.current(req.deviceId))));
+deviceRouter.post("/ai-model", perUser(8), ah(async (req, res) => res.status(201).json(await aiModel.connect(req.deviceId, req.body))));
+deviceRouter.post("/ai-model/test", perUser(20), ah(async (req, res) => res.json(await aiModel.test(req.deviceId, String(req.body?.model ?? "")))));
+deviceRouter.put("/ai-model", ah(async (req, res) => res.json(await aiModel.choose(req.deviceId, String(req.body?.model ?? "")))));
+deviceRouter.delete("/ai-model", ah(async (req, res) => res.json(await aiModel.disconnect(req.deviceId))));
+
 /**
  * The risk slider. One control, three sectors.
  *
@@ -863,6 +871,8 @@ function maskSettings(s) {
       }
       out.exchanges = masked;
     }
+    // Shown by its own route, which names every field it gives out.
+    delete out.ai_model;
   return out;
 }
 

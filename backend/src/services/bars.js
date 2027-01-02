@@ -55,6 +55,10 @@ export async function closedBars(symbol, count, now = Date.now()) {
   return bars.filter((b) => b.t + BAR_MS <= now && b.c > 0).slice(-count);
 }
 
+/** Bitcoin over the past year, to compare results with. Null when it can't be had: a comparison is never worth a failed page. */
+export const bitcoinYear = () =>
+  cache.fetch("btc-year", () => closedBars("BTC", 2300), 30 * 60_000).catch((err) => (console.warn("[bars] Bitcoin's year:", err.message), null));
+
 /** `{ SYMBOL: bars }`. Paced, because the free limits count how much history is asked for. */
 export async function market(symbols, count, { gapMs = 0 } = {}) {
   const out = {};

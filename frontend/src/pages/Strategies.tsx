@@ -41,6 +41,22 @@ function ResultLine({ label, r }: { label: string; r?: Results }) {
 
 const pct = (x: number, digits = 2) => `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixed(digits)}%`;
 
+/** A strategy is only worth its risk if it does better than doing nothing with Bitcoin. */
+function AgainstBitcoin({ s }: { s: Strategy }) {
+  const b = s.bitcoin;
+  if (!b) return s.held_out?.trades && s.bitcoin_held_out != null
+    ? <div className="flex flex-wrap justify-between gap-x-4 text-sm"><dt className="text-slate-500 dark:text-slate-400">Bitcoin in the same hours</dt><dd className="tnum">{pct(s.bitcoin_held_out)} on average</dd></div>
+    : null;
+  return (
+    <div className="rounded-control bg-slate-500/10 px-3 py-2 text-sm">
+      <dt className="font-semibold">{b.strategy > b.bitcoin ? "Ahead of" : "Behind"} just holding Bitcoin</dt>
+      <dd className="tnum text-slate-600 dark:text-slate-300">
+        Since {new Date(b.since).toLocaleDateString(undefined, { day: "numeric", month: "long" })}: {pct(b.strategy)} for this strategy, {pct(b.bitcoin)} for Bitcoin. This counts a tenth of the balance in each trade.
+      </dd>
+    </div>
+  );
+}
+
 /** What arbitrage sees right now, so a quiet day is not mistaken for a broken one. */
 function ArbitrageNow({ id, a }: { id: string; a: StrategyReport["arbitrage"] }) {
   if (!a) return null;
@@ -112,6 +128,7 @@ export default function Strategies() {
                       <dl className="mt-3 space-y-1">
                         <ResultLine label="Practice, all users" r={s.practice} />
                         {s.practice_only ? <p className="text-xs text-slate-500 dark:text-slate-400">{s.id === "arb_carry" ? "This one uses practice money only. It can't place real orders." : s.arbitrage ? "Arbitrage can't be tested on past prices, so it needs more practice than the others." : s.collecting ? "It is still collecting examples from every chain. It starts buying once it has enough, which takes a few weeks." : "New coins have no price history to test on, so this one needs more practice than the others."}</p> : <ResultLine label="On past prices" r={s.held_out} />}
+                        <AgainstBitcoin s={s} />
                       </dl>
                     )}
                     {s.id === "arb_gap" && <div className="mt-2 border-t border-slate-200 pt-2 dark:border-slate-800"><RealArbitrage r={report.real_arbitrage} busy={busy === "real"} onChange={(on) => change("real", () => api.saveSettings({ real_arbitrage: on }), (r) => ({ ...r, real_arbitrage: r.real_arbitrage && { ...r.real_arbitrage, on, stopped: null } }))} /></div>}
@@ -121,12 +138,14 @@ export default function Strategies() {
                         <ul className="list-disc space-y-1 pl-5 text-slate-600 dark:text-slate-300">{s.missing.map((m) => <li key={m}>{m}</li>)}</ul>
                       </details>
                     )}
+                    {s.changes && s.changes.length > 0 && <p className="mt-2 text-sm">Improved by the AI. {s.changes.join(" ")}</p>}
                     {s.trial && <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">A newer version is being tried out beside this one. It takes over only if it does better.</p>}
                   </Card>
                 </li>
               );
             })}
           </ul>
+          {report.improving && <p className="muted-caption">{`Each week the AI tries to improve these strategies, one change at a time. Last time it tried ${report.improving.tried.toLocaleString()} changes and ${report.improving.started.length ? `put a new version of ${report.improving.started.join(" and ")} on trial` : "kept none, because none did reliably better on prices it had not seen"}.`}</p>}
           <p className="muted-caption">{report.writing
             ? `The AI also writes its own strategies, once a week. Last time it tried ${report.writing.tried.toLocaleString()} ideas, tested the best ${report.writing.checked} on prices they had not seen, and ${report.writing.added.length ? `added ${report.writing.added.join(" and ")}` : "added none, because none was good enough"}.`
             : "The AI also writes its own strategies, once a week. Those that pass its tests appear in this list."}</p>

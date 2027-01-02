@@ -125,8 +125,40 @@ were tested too, and left out because they didn't help reliably.
 
 They start on practice money. Only practice can prove them, because they were picked for their past
 results. At most six run at once. One is retired after 20 trades without a profit, or when it has
-made fewer than 20 in 90 days. A language model can suggest rules too, if the secrets
-`LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` are set on GitHub. They pass the same tests.
+made fewer than 20 in 90 days.
+
+### Improving the strategies in use
+
+The same weekly run (`ml/lab/improver.js`) takes each strategy and tries every version one step
+away, about a hundred: one signal more or less, another stop, target or holding time, or resting
+while the market is rising, flat or falling. The best three on the first half of history must also
+beat the original on the next quarter, with 90% certainty, and on the last quarter. A winner goes on
+trial on practice money beside the original and takes over only if it does better there.
+
+Each strategy shows what it changed, and how it compares with simply holding Bitcoin.
+
+Tested in January 2027 on six years of 190 coins, failed coins included, and left out because no
+strategy got reliably better on prices it had not seen: stops that follow the price up, selling
+half at the target, buying by futures fees, and favouring or avoiding new coins. On that data no
+single change passed for any of the six strategies tried either. Large money movements can't be tested this way: there
+is no free archive that goes back years.
+
+### Ideas from people's own AI models
+
+Under Account, AI model, anybody can connect a model with their own key (`services/aimodel/`): 21
+cloud providers, or any public https address that works like OpenAI's API, such as an Ollama server.
+
+- The key is tested first. Then the models it may use are listed, and a model can be chosen only
+  after it solved a small sum correctly and answered in the required form.
+- Once a week the `ideas` job asks each model one question: the list of 37 signals and how earlier
+  ideas did. Nothing about the person is sent. Once a day it checks, free, that the key and model still work.
+- Only rules the app could have written itself are kept. At most 150 a week go through the tests above.
+- A wrong or expired key, an empty balance or a withdrawn model is shown on the page and sent on Telegram
+  once. An outage or a used-up allowance only after three days.
+- The key is encrypted like exchange keys, and never sent back, logged or put in an address. Typed
+  addresses can't reach private networks, and redirects are refused (`safefetch.js`).
+
+The owner can also set `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` on GitHub for the training itself.
 
 ### Which chain a coin is on
 

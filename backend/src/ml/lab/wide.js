@@ -10,8 +10,9 @@
 import { certainty, summary } from "./record.js";
 import { isChoosy, lessons, replay, skipOf, thresholdOf, train, walkForward } from "./build.js";
 import { predictProbability } from "../logistic.js";
-import { FEATURES, STRATEGIES, WARMUP, series } from "./strategies.js";
+import { BAR_MS, FEATURES, STRATEGIES, WARMUP, series } from "./strategies.js";
 import { invent } from "./inventor.js";
+import { improve } from "./improver.js";
 
 const DAY = 86_400_000;
 /** A coin must trade this many dollars per four hours, on average, or the prices are not ones anybody could get. */
@@ -84,11 +85,11 @@ const report = (trades) => {
 };
 
 /**
- * Let the app write strategies of its own (`inventor.js`). Uses the coins it
- * trades and the `extra` most traded others: enough to tell a real pattern from
- * one coin's history, and small enough to try hundreds of ideas on.
+ * The coins ideas are tested on: those the app trades and the `extra` most
+ * traded others. Enough to tell a real pattern from one coin's history, and
+ * small enough to try hundreds of ideas on.
  */
-export function inventWide(data, { core = [], moodAt = () => 0, extraCost = 0, extra = 50, ...opts } = {}) {
+export function testbed(data, { core = [], moodAt = () => 0, extraCost = 0, extra = 50 } = {}) {
   const btc = series(stretches(data.coins.BTC, Infinity).at(-1).bars);
   const btcIndex = new Map(btc.t.map((t, i) => [t, i]));
   const [from, end] = [btc.t[WARMUP], btc.t[btc.n - 1]];
@@ -100,8 +101,14 @@ export function inventWide(data, { core = [], moodAt = () => 0, extraCost = 0, e
     const dollars = series(bars.map((b) => ({ ...b, c: b.c * b.v }))).sma(30);
     return { c: series(bars), ctx: { btc, btcIndex, moodAt, ended, allowed: (i) => dollars[i] >= MIN_DOLLARS, costAt: (i) => costFor(dollars[i]) + extraCost } };
   }));
-  return invent(coins, cuts, opts);
+  return { coins, cuts };
 }
+
+/** Let the app write strategies of its own (`inventor.js`). */
+export const inventWide = (data, { core, moodAt, extraCost, extra, bed = testbed(data, { core, moodAt, extraCost, extra }), ...opts } = {}) => invent(bed.coins, bed.cuts, opts);
+
+/** Look for a better version of each strategy in use (`improver.js`). */
+export const improveWide = (bed, current, opts) => improve(bed.coins, bed.cuts, current, opts);
 
 /**
  * @param data     from `archive.load()`
@@ -188,6 +195,7 @@ export function buildWide(ids, data, { moodAt = () => 0, core = [], practice = {
     const filters = helps || isChoosy(id);
     const lateKept = isChoosy(id) ? walkForward(all, skipOf(id)) : filters ? late.filter(passes) : late;
     const own = lateKept.filter((r) => r.watched);
+    const btcOver = (r) => btc.close[btcIndex.get(r.end - BAR_MS) ?? btc.n - 1] / btc.close[btcIndex.get(r.t) ?? btc.n - 1] - 1;
     const lived = practice[id] ?? [];
     const lesson = lessons(all, lived, UNKNOWN);
     const model = train(lesson);
@@ -207,6 +215,7 @@ export function buildWide(ids, data, { moodAt = () => 0, core = [], practice = {
         trained_on: { history: all.length, practice: lived.length },
         // Judged on the coins the app watches. `every_coin` says whether the idea holds in general.
         held_out: summary(own.map((r) => r.ret)),
+        held_out_btc: own.length ? mean(own.map(btcOver)) : null,
         held_out_unfiltered: summary(late.filter((r) => r.watched).map((r) => r.ret)),
         every_coin: report(lateKept),
         every_coin_unfiltered: report(late),

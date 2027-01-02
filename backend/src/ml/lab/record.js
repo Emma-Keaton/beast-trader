@@ -48,6 +48,37 @@ export function certainty(returns) {
 }
 
 /**
+ * What simply holding Bitcoin would have done instead.
+ * @param trades finished trades: `{ from, to, ret }`, times in ms
+ * @param bars   Bitcoin's prices, oldest first
+ * @returns `average`: Bitcoin over the same hours as each trade. `strategy` and
+ *   `bitcoin`: both since the first trade, the strategy using a tenth of the
+ *   balance each time. Null without prices that reach back far enough.
+ */
+export function againstBitcoin(trades, bars, now = Date.now()) {
+  if (!trades.length || !(bars?.length > 1)) return null;
+  const step = bars[1].t - bars[0].t;
+  const since = Math.min(...trades.map((t) => t.from));
+  if (since < bars[0].t) return null;
+  const priceAt = (t) => {
+    let [lo, hi] = [0, bars.length - 1];
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (bars[mid].t <= t) lo = mid;
+      else hi = mid - 1;
+    }
+    const b = bars[lo];
+    return b.o + (b.c - b.o) * Math.min(1, Math.max(0, (t - b.t) / step));
+  };
+  return {
+    since: new Date(since).toISOString(),
+    average: mean(trades.map((t) => priceAt(t.to) / priceAt(t.from) - 1)),
+    strategy: trades.reduce((s, t) => s + t.ret, 0) * SLICE,
+    bitcoin: priceAt(now) / priceAt(since) - 1,
+  };
+}
+
+/**
  * @param practice  settled practice trades, oldest first: `{ return_pct, opened_at }`
  * @param heldOut   returns from the held-back part of history
  * @param chosen    it was picked because its held-back results were good

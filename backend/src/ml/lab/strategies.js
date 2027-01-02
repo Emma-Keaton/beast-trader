@@ -165,13 +165,15 @@ const CHECKS = {
   trade_against: (c, v) => together(c).map((x) => x < -v),
 };
 export const CHECK_IDS = Object.keys(CHECKS);
+/** Where in a series one condition holds. */
+const holds = (c, { is, value }) => c.once(`is:${is}:${value}`, () => Uint8Array.from(CHECKS[is](c, value)));
 const INVENTED = {
   invented: true,
   /** All conditions true now, and not already true a bar ago, so one move is bought once. */
   enter(c, i, p) {
     let last = LAST_RULE.get(c);
     if (last?.p !== p) {
-      const hits = p.when.map(({ is, value }) => c.once(`is:${is}:${value}`, () => Uint8Array.from(CHECKS[is](c, value))));
+      const hits = p.when.map((s) => holds(c, s));
       last = { p, all: hits[0].map((_, k) => (hits.every((h) => h[k]) ? 1 : 0)) };
       LAST_RULE.set(c, last);
     }
@@ -249,9 +251,19 @@ export function series(bars) {
 
 const clip = (x, lim = 10) => (Number.isFinite(x) ? Math.max(-lim, Math.min(lim, x)) : 0);
 
+/** How the market as a whole is doing: Bitcoin's change over the last 30 days. */
+const MONTH = 180;
+export function marketState(btc, j) {
+  const change = j >= MONTH ? btc.close[j] / btc.close[j - MONTH] - 1 : 0;
+  return change > 0.08 ? "rising" : change < -0.08 ? "falling" : "flat";
+}
+
 /** Does this strategy want to buy at bar `i`? `j` is Bitcoin's bar at the same time. */
 export function wants(id, params, c, i, btc, j) {
   if (!(c.atr[i] > 0) || !strategyOf(id).enter(c, i, params)) return false;
+  // Signals the improver added to a built-in strategy.
+  if (params.and && !params.and.every((s) => holds(c, s)[i])) return false;
+  if (params.state && marketState(btc, j) !== params.state) return false;
   return !params.market || (j >= 0 && btc.close[j] > btc.sma(100)[j]);
 }
 

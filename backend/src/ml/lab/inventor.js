@@ -65,11 +65,13 @@ function days(bars) {
   return d <= 1 ? "day" : `${d} days`;
 }
 const IDS = Object.keys(CONDITIONS);
-const STOPS = [1.5, 2, 2.5, 3];
-const TARGETS = [1.5, 2, 3, 4, 6];
-const HOLDS = [6, 12, 18, 30, 42];
+export const STOPS = [1.5, 2, 2.5, 3];
+export const TARGETS = [1.5, 2, 3, 4, 6];
+export const HOLDS = [6, 12, 18, 30, 42];
 /** Pairs that say the same thing, or can never both be true. */
 const CLASH = [["above_average", "below_average"], ["new_high", "new_low"], ["rose", "fell"], ["week_up", "week_down"], ["busy", "quiet"], ["oversold", "strong"], ["closes_high", "closes_low"], ["calm", "wild"], ["above_paid", "below_paid"], ["far_below", "far_above"]];
+
+export const conditionsClash = (x, y) => CLASH.some((p) => p.includes(x) && p.includes(y));
 
 /** Only what this file could have written itself. Returns a clean copy, or null. */
 export function validRule(r) {
@@ -87,13 +89,13 @@ export const ruleId = (r) => `ai_${createHash("sha256").update(JSON.stringify(va
 
 const MOOD = [["new_high", "Breakout"], ["day_break", "Breakout"], ["far_above", "Breakout"], ["burst", "Jump"], ["hammer", "Rebound"], ["low_turn", "Rebound"], ["panic", "Panic"], ["tired_sellers", "Turnaround"], ["far_below", "Bounce"], ["stretched_down", "Bounce"], ["money_left", "Bounce"], ["new_low", "Bottom"], ["oversold", "Rebound"], ["fell", "Dip"], ["week_down", "Comeback"], ["rose", "Momentum"], ["week_up", "Climber"], ["strong", "Strength"], ["below_average", "Bargain"], ["above_average", "Uptrend"], ["trending", "Trend"], ["above_trail", "Trend"], ["dots_below", "Trend"], ["averages_up", "Trend"], ["turning_up", "Turn"], ["speeding_up", "Turn"], ["rising_run", "Climber"], ["below_paid", "Bargain"], ["above_paid", "Uptrend"]];
 const STYLE = [["busy", "Busy"], ["quiet", "Quiet"], ["calm", "Calm"], ["wild", "Wild"], ["closes_high", "Strong-finish"], ["closes_low", "Weak-finish"], ["squeezed", "Squeezed"], ["trade_against", "Contrary"]];
-/** A name people can tell apart, and a sentence that says exactly what it does. */
-export function describe(r) {
+/** A name people can tell apart, kept when the rule is later improved (`id`), and a sentence that says exactly what it does. */
+export function describe(r, id = ruleId(r)) {
   const has = (list) => list.find(([id]) => r.when.some((c) => c.is === id))?.[1];
   const words = r.when.map((c) => CONDITIONS[c.is].say(c.value));
   const list = words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : words[0];
   return {
-    name: `${[has(STYLE), has(MOOD) ?? "Pattern"].filter(Boolean).join(" ")} ${ruleId(r).slice(3, 5).toUpperCase()}`,
+    name: `${[has(STYLE), has(MOOD) ?? "Pattern"].filter(Boolean).join(" ")} ${id.slice(3, 5).toUpperCase()}`,
     plain: `Buys a coin when ${list}${r.market ? ", but only while Bitcoin is rising" : ""}. Holds it for ${days(r.maxBars) === "day" ? "a day" : days(r.maxBars)} at most.`,
   };
 }
@@ -157,6 +159,8 @@ const lowEnd = (xs) => {
 };
 const MIN_DAYS = 60;
 
+/** Ideas from outside tried per run. Each is one more chance to be fooled by luck. */
+const MAX_IDEAS = 150;
 export const INVENT = { first: 160, rounds: 4, each: 80, finalists: 10, sure: 0.95, keep: 2 };
 
 /**
@@ -180,7 +184,8 @@ export function invent(coins, { cutA, cutB }, { known = new Set(), ideas = [], s
   };
   const best = (n) => [...tried.values()].filter((t) => Number.isFinite(t.score)).sort((a, b) => b.score - a.score).slice(0, n);
 
-  for (const i of ideas.map(validRule).filter(Boolean).slice(0, 80)) attempt(i);
+  const given = ideas.map(validRule).filter(Boolean).slice(0, MAX_IDEAS);
+  for (const i of given) attempt(i);
   for (let i = 0; i < size.first; i++) attempt(write(rand));
   for (let round = 0; round < size.rounds; round++) {
     const top = best(20);
@@ -205,34 +210,62 @@ export function invent(coins, { cutA, cutB }, { known = new Set(), ideas = [], s
     made.push({ id: t.id, rule: t.rule, ...describe(t.rule), record: { early: t.score, middle: t.middle, sure: t.sure, last: mean(d), days: d.length } });
   }
   log(`inventor: ${tried.size} rules written, ${finalists.length} checked, ${passed.length} passed the second test, ${made.length} the third`);
-  return { tried: tried.size, checked: finalists.length, passed: passed.length, made };
+  /** How each given idea did on the first half, so whoever wrote it can learn from that. */
+  const scores = given.map((r) => tried.get(ruleId(r))).filter(Boolean).map(({ rule, score }) => ({ rule, score }));
+  return { tried: tried.size, checked: finalists.length, passed: passed.length, made, given, scores };
 }
 
 /* ── ideas from a language model, when one is set up ──────────────────────── */
 
+const LISTS = { stop: STOPS, target: TARGETS, maxBars: HOLDS };
+const number = (list) => ({ type: "number", ...(list ? { enum: list } : {}) });
+const IDEA_SCHEMA = {
+  type: "object", additionalProperties: false, required: ["rules"],
+  properties: {
+    rules: {
+      type: "array",
+      items: {
+        type: "object", additionalProperties: false, required: ["when", "stop", "target", "maxBars", "market"],
+        properties: {
+          when: { type: "array", items: { type: "object", additionalProperties: false, required: ["is", "value"], properties: { is: { type: "string", enum: IDS }, value: number() } } },
+          ...Object.fromEntries(Object.entries(LISTS).map(([k, v]) => [k, number(v)])),
+          market: { type: "boolean" },
+        },
+      },
+    },
+  },
+};
+
 /**
- * Ask for rules in our own vocabulary. Optional: without a model, or with a bad
- * answer, the search above works alone. Only the list of conditions and past
- * scores are sent, never anything about users.
+ * The question for a language model, in our own vocabulary. Only the list of
+ * conditions and past scores are sent, never anything about users.
  */
+export function ideaQuestion(past = []) {
+  const vocabulary = Object.fromEntries(IDS.map((id) => [id, { means: CONDITIONS[id].say(CONDITIONS[id].values[0]), values: CONDITIONS[id].values }]));
+  return {
+    system: "You design buy-only spot crypto strategies on four-hour bars. You answer only with a JSON object.",
+    user: `Write 12 different rules, each with a sound economic reason to still make money after 0.3% costs. Use 2 to 4 conditions per rule, each at most once, and only with these values (the meaning is shown for the first value): ${JSON.stringify(vocabulary)}. stop and target are in average four-hour ranges: stop one of ${STOPS}, target one of ${TARGETS}. maxBars is how many bars to hold at most, one of ${HOLDS}. market true buys only while Bitcoin is above its average.${past.length ? ` Earlier rules and how they did in tests. Learn from them, don't repeat them: ${JSON.stringify(past.slice(0, 20))}` : ""}`,
+    schema: IDEA_SCHEMA,
+    maxTokens: 12_000,
+  };
+}
+/** Only rules this file could have written itself survive, whatever the model said. */
+export const readIdeas = (data) => (Array.isArray(data?.rules) ? data.rules.slice(0, 40).map(validRule).filter(Boolean) : []);
+
+/** Ask the app's own model, where the owner set one up for the weekly training. */
 export async function askForIdeas({ baseUrl, apiKey, model }, past = [], fetchFn = fetch) {
   if (!baseUrl || !model) return [];
-  const vocabulary = Object.fromEntries(IDS.map((id) => [id, CONDITIONS[id].values]));
+  const { system, user, maxTokens } = ideaQuestion(past);
   const res = await fetchFn(`${baseUrl}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
     body: JSON.stringify({
-      model, temperature: 1, max_tokens: 4000, response_format: { type: "json_object" },
-      messages: [
-        { role: "system", content: "You design buy-only spot crypto strategies on four-hour bars. Reply with only a JSON object." },
-        { role: "user", content: `Write 20 different rules with a sound economic reason to work after 0.3% costs. Shape: {"rules":[{"when":[{"is":"condition","value":number}],"stop":number,"target":number,"maxBars":number,"market":boolean}]}. Use 2 to 4 conditions, each at most once, only with these values: ${JSON.stringify(vocabulary)}. stop (in average ranges) one of ${STOPS}; target one of ${TARGETS}; maxBars one of ${HOLDS}; market true buys only while Bitcoin is above its average.${past.length ? ` Earlier rules and their average result: ${JSON.stringify(past.slice(0, 20))}` : ""}` },
-      ],
+      model, max_tokens: maxTokens, response_format: { type: "json_object" },
+      messages: [{ role: "system", content: system }, { role: "user", content: `${user} Shape: {"rules":[{"when":[{"is":"condition","value":number}],"stop":number,"target":number,"maxBars":number,"market":boolean}]}` }],
     }),
     signal: AbortSignal.timeout(90_000),
   });
   if (!res.ok) throw new Error(`model endpoint ${res.status}`);
   const text = (await res.json())?.choices?.[0]?.message?.content ?? "";
-  const rules = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)).rules;
-  return Array.isArray(rules) ? rules.map(validRule).filter(Boolean) : [];
+  return readIdeas(JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)));
 }
-

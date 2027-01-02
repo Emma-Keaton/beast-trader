@@ -21,6 +21,7 @@ import { managePositions } from "./onchain/trade.js";
 import { manageExchangePositions } from "./exchangePositions.js";
 import { closePractice } from "./practice.js";
 import { freshPicks, learn, scan, settle } from "./lab.js";
+import { collectIdeas } from "./aimodel/index.js";
 import { judgeTips } from "./signals/hindsight.js";
 
 /** Work through devices a few at a time, stopping before the host's time limit. */
@@ -105,6 +106,8 @@ export const JOBS = {
       : [{ devices: 0 }];
     return { real, opened: opened.length, ended, coins: view.gaps.coins, exchanges: view.gaps.exchanges, problems, ...copies };
   },
+  /** Looks after the AI models people connected, and asks each for new rules once a week. */
+  ideas: () => collectIdeas(),
   /** Rebuilds strategies from history and finished trades. */
   improve: async () => {
     const tips = await judgeTips().catch((err) => (console.warn("[improve] tips:", err.message), null));
@@ -119,7 +122,7 @@ const LEASE_MS = 330_000;
 const SHARED_LEASE = { autoexec: "strategies", improve: "strategies" };
 
 /** How often each job is expected, in minutes. The timetable itself is supabase/cron.sql. */
-const EVERY_MIN = { signals: 1, flow: 1, positions: 1, arbitrage: 2, poll: 2, dex: 10, autoexec: 10, improve: 360, daily: 1440 };
+const EVERY_MIN = { signals: 1, flow: 1, positions: 1, arbitrage: 2, poll: 2, dex: 10, autoexec: 10, improve: 360, daily: 1440, ideas: 1440 };
 const FAILS_BEFORE_ALERT = 3;
 
 const pausedJobs = async () => (await loadState("jobs_paused")) ?? [];

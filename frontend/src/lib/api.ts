@@ -249,6 +249,11 @@ export interface Strategy {
   practice?: Results;
   /** Results on past prices it was not trained on. */
   held_out?: Results;
+  /** Simply holding Bitcoin instead: over the same hours as its trades, and since the first one (a tenth of the balance per trade). */
+  bitcoin?: { since: string; average: number; strategy: number; bitcoin: number } | null;
+  bitcoin_held_out?: number | null;
+  /** What the AI changed since the first version, oldest first. */
+  changes?: string[];
   needed_trades?: number;
   practice_only?: boolean;
   /** Written by the AI itself during weekly training. */
@@ -294,6 +299,8 @@ export interface StrategyReport {
   } | null;
   /** `open`: the owner allows it. `live`: this user trades real money without being asked. */
   real_arbitrage?: ArbitrageChoice;
+  /** The last time it tried to improve the ones in use. */
+  improving?: { at: string; tried: number; started: string[] } | null;
   /** The last time the AI wrote strategies. */
   writing?: { at: string; tried: number; checked: number; added: string[] } | null;
   trades: LabTrade[];
@@ -321,6 +328,23 @@ export interface Performers {
   onchain: Token[];
 }
 
+/** The person's own AI model. The key itself is never part of this. */
+export interface AiModelView {
+  providers: { id: string; name: string; keys: string | null; free: string | null }[];
+  connected: {
+    provider: string;
+    name: string;
+    url: string | null;
+    model: string | null;
+    problem: { code: string; at: string; text: string; retries: boolean } | null;
+    checked_at: string | null;
+    ideas: { at: string; count: number; total: number } | null;
+    models: { id: string; free: boolean; state: "works" | "failed" | "untested" }[];
+  } | null;
+}
+/** `stop`: the problem is the key or the provider, so testing other models is pointless now. */
+export type AiModelTest = { ok: true } | { ok: false; code: string; text: string; stop: boolean };
+
 /** Coins up to two weeks old. `unsafe` were left out because they failed the safety check. */
 export interface NewCoins {
   at: string | null;
@@ -332,6 +356,11 @@ export const api = {
   marketSources: () => request<{ id: string; name: string; ok: boolean; last: string | null }[]>("/api/market-sources"),
   progress: () => request<Progress>("/api/progress"),
   saveProgress: (p: Partial<Progress>) => request<Progress>("/api/progress", { method: "PUT", body: JSON.stringify(p) }),
+  aiModel: () => request<AiModelView>("/api/ai-model"),
+  connectAiModel: (c: { provider: string; key: string; url?: string }) => request<AiModelView>("/api/ai-model", { method: "POST", body: JSON.stringify(c) }),
+  testAiModel: (model: string) => request<AiModelTest>("/api/ai-model/test", { method: "POST", body: JSON.stringify({ model }) }),
+  chooseAiModel: (model: string) => request<AiModelView>("/api/ai-model", { method: "PUT", body: JSON.stringify({ model }) }),
+  disconnectAiModel: () => request<AiModelView>("/api/ai-model", { method: "DELETE" }),
   strategies: () => request<StrategyReport>("/api/strategies"),
   setStrategy: (id: string, on: boolean) => request<{ id: string; on: boolean }>(`/api/strategies/${id}`, { method: "PUT", body: JSON.stringify({ on }) }),
   closeTrade: (id: string) => request<Order>(`/api/trades/${encodeURIComponent(id)}/close`, { method: "POST" }),

@@ -4,8 +4,9 @@
  *   1. brings the price history of every coin up to date
  *   2. replays the on-chain readings the app collected
  *   3. writes new strategies of its own and keeps the few that pass three tests
- *      (src/ml/lab/inventor.js), then rebuilds every strategy from that history
- *      and all practice trades
+ *      (src/ml/lab/inventor.js), tries every single change to the strategies in
+ *      use (src/ml/lab/improver.js), then rebuilds every strategy from that
+ *      history and all practice trades
  *   4. checks how every known tip source did over the past year
  *   5. trains the referee on everybody's finished trades (src/services/lessons.js)
  *      and saves what the app reads (src/services/brain.js)
@@ -23,11 +24,11 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { config, usingSupabase } from "../src/config.js";
 import { FIRST_MONTH, load, update } from "../src/ml/data/archive.js";
 import { fetchStored, store, stored } from "../src/ml/data/vault.js";
-import { build } from "../src/ml/lab/build.js";
-import { askForIdeas, describe } from "../src/ml/lab/inventor.js";
+import { build, isChoosy } from "../src/ml/lab/build.js";
+import { askForIdeas, describe, ruleId } from "../src/ml/lab/inventor.js";
 import { LIBRARY } from "../src/ml/lab/library.js";
 import { FEATURES, STRATEGIES, STRATEGY_IDS, isInvented, series } from "../src/ml/lab/strategies.js";
-import { buildWide, inventWide, stretches } from "../src/ml/lab/wide.js";
+import { buildWide, improveWide, inventWide, stretches, testbed } from "../src/ml/lab/wide.js";
 import { UNIVERSE, closedBars, moodHistory } from "../src/services/bars.js";
 
 const args = process.argv.slice(2);
@@ -61,11 +62,14 @@ let scouted = [];
 /** Strategies the app wrote in earlier weeks: `{ id: rule }`. Retired ones are only remembered, so they are not written again. */
 const own = {};
 let known = new Set();
+/** The rule each strategy follows now, for the improver to start from. */
+const current = Object.fromEntries(STRATEGY_IDS.filter((id) => !STRATEGIES[id].practiceOnly && !isChoosy(id)).map((id) => [id, STRATEGIES[id].variants[0]]));
 if (!check) {
   const { everyRow } = await import("../src/store.js");
+  for (const v of await everyRow("strategy_versions", { status: "active" })) if (v.params && Object.hasOwn(current, v.strategy)) current[v.strategy] = v.params;
   const versions = (await everyRow("strategy_versions", { source: "invented" })).filter((v) => isInvented(v.strategy));
   known = new Set(versions.map((v) => v.strategy));
-  for (const v of versions) if (v.status === "active") own[v.strategy] = v.params;
+  for (const v of versions) if (v.status === "active") own[v.strategy] = current[v.strategy] = v.params;
   const { practiceOf } = await import("../src/services/lab.js");
   const { realFills } = await import("../src/services/lessons.js");
   fills = await realFills();
@@ -98,12 +102,20 @@ const data = load(dir, { from });
 log(`dataset ${data.id}: ${Object.keys(data.coins).length} coins, ${data.months[0]} to ${data.months.at(-1)}`);
 const extraCost = Math.max(0, fills?.cex.extra ?? 0);
 const ideas = await askForIdeas(config.llm).catch((err) => (log(`no ideas from the language model: ${err.message}`), []));
-if (ideas.length) log(`${ideas.length} ideas from the language model`);
+if (!check) {
+  const { waitingIdeas } = await import("../src/services/aimodel/index.js");
+  ideas.push(...(await waitingIdeas()).sort(() => Math.random() - 0.5)); // nobody's model always comes first
+}
+if (ideas.length) log(`${ideas.length} ideas from language models`);
 // A new seed each week, so each run looks somewhere else.
-const written = inventWide(data, { core: UNIVERSE, moodAt: mood.at, extraCost, known, ideas: [...LIBRARY, ...ideas], seed: Math.floor(Date.now() / (7 * 86_400_000)), budgetMs: 15 * 60_000, log });
-const rules = { ...own, ...Object.fromEntries(written.made.map((m) => [m.id, m.rule])) };
-const nameOf = (id) => (rules[id] ? describe(rules[id]).name : STRATEGIES[id].name);
-const built = buildWide([...STRATEGY_IDS.filter((id) => !STRATEGIES[id].practiceOnly), ...Object.keys(rules)], data, { moodAt: mood.at, core: UNIVERSE, practice, extraCost, rules, log });
+const bed = testbed(data, { core: UNIVERSE, moodAt: mood.at, extraCost });
+const written = inventWide(data, { bed, known, ideas: [...LIBRARY, ...ideas], seed: Math.floor(Date.now() / (7 * 86_400_000)), budgetMs: 15 * 60_000, log });
+const improved = improveWide(bed, current, { budgetMs: 20 * 60_000, log });
+// A built-in strategy that was improved earlier keeps its changes. The others may still pick any of their variants.
+const changed = Object.fromEntries(Object.entries(current).filter(([, p]) => p.changes?.length));
+const rules = { ...own, ...changed, ...Object.fromEntries(written.made.map((m) => [m.id, m.rule])), ...Object.fromEntries(Object.entries(improved.better).map(([id, b]) => [id, b.params])) };
+const nameOf = (id) => (isInvented(id) ? describe(rules[id], id).name : STRATEGIES[id].name);
+const built = buildWide([...STRATEGY_IDS.filter((id) => !STRATEGIES[id].practiceOnly), ...Object.keys(rules).filter(isInvented)], data, { moodAt: mood.at, core: UNIVERSE, practice, extraCost, rules, log });
 built.onchain = build("onchain", {}, { practice: practice.onchain ?? [], replays });
 built.scout = build("scout", {}, { practice: practice.scout ?? [], replays: scouted });
 // Minutes of calculating leave dead connections behind. This lets them be noticed and dropped.
@@ -117,7 +129,8 @@ for (const [id, b] of Object.entries(built)) {
   if (!b?.backtest.every_coin) continue;
   table.push(line(`${nameOf(id)}, every coin`, b.backtest.every_coin), line(`${nameOf(id)}, every coin, no model`, b.backtest.every_coin_unfiltered), line(`${nameOf(id)}, coins the app would watch`, b.backtest.held_out));
 }
-table.push("", `The app wrote ${written.tried} new rules, checked the best ${written.checked} on prices they had not seen, and kept ${written.made.length}.`, ...written.made.map((m) => `- **${m.name}**: ${m.plain}`));
+table.push("", `The app wrote ${written.tried} new rules, checked the best ${written.checked} on prices they had not seen, and kept ${written.made.length}.`, ...written.made.map((m) => `- **${m.name}**: ${m.plain}`),
+  "", `It tried ${improved.tried} single changes to the strategies in use. ${Object.keys(improved.better).length} go on trial.`, ...Object.entries(improved.better).map(([id, b]) => `- **${nameOf(id)}**: ${b.change} Last quarter: ${pct(b.record.last[0])} a day before, ${pct(b.record.last[1])} after.`));
 console.log(`\n${table.join("\n")}\n`);
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, table.join("\n"));
 
@@ -166,8 +179,11 @@ if (!check) {
 
   const { adopt, learn } = await import("../src/services/lab.js");
   const { saveState } = await import("../src/store.js");
+  const { ideasTested } = await import("../src/services/aimodel/index.js");
+  const theirs = new Set(ideas.map(ruleId));
+  await ideasTested(written.given.map(ruleId), written.scores.filter((s) => theirs.has(ruleId(s.rule))));
   const { runOnceLeased } = await import("../src/services/jobs.js");
-  const versions = Object.fromEntries(Object.entries(built).map(([id, b]) => [id, b && { params: b.params, model: b.model, threshold: b.threshold, backtest: b.backtest }]));
+  const versions = Object.fromEntries(Object.entries(built).map(([id, b]) => [id, b && { params: b.params, model: b.model, threshold: b.threshold, backtest: b.backtest, improved: Boolean(improved.better[id]) }]));
   // Practice trades are deleted after a year, so each run keeps the ones it learned from.
   const day = new Date().toISOString().slice(0, 10);
   await store(`runs/${day}.json.gz`, gzipSync(JSON.stringify({ dataset: data.id, months: data.months, commit: process.env.GITHUB_SHA ?? null, versions, practice, replays: replays.length })));
@@ -179,6 +195,7 @@ if (!check) {
       const fresh = Object.fromEntries(written.made.filter((m) => versions[m.id]).map((m) => [m.id, versions[m.id]]));
       const mine = await adopt(fresh);
       await saveState("inventor", { at: new Date().toISOString(), tried: written.tried, checked: written.checked, passed: written.passed, ...mine });
+      await saveState("improver", { at: new Date().toISOString(), tried: improved.tried, better: Object.entries(improved.better).map(([id, b]) => ({ id, name: nameOf(id), change: b.change, started: strategies[id] === "new version on trial" })) });
       return { ...strategies, written: mine };
     });
   }

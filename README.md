@@ -11,7 +11,7 @@ It starts in practice mode. No strategy here is known to make money: read
 - **Discover**: coins that are moving, coins you follow, and large trades and wallet
   movements from exchanges and blockchains.
 - **AI**: strategies that trade on paper, learn from the results and replace themselves only with
-  something better, two kinds of arbitrage, and new strategies it writes itself. It also turns tips from Telegram channels into orders.
+  something better, two kinds of arbitrage, and new strategies it writes itself, with ideas from people's own AI models if they connect one. It also turns tips from Telegram channels into orders.
 - **Trades**: what is open and what is finished, in practice and with real money.
 - **Account**: exchange keys, a trading wallet for on-chain coins, limits and help.
 

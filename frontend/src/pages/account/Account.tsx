@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Bell, ChevronRight, CircleHelp, Gauge, KeyRound, ShieldCheck, Wallet, type LucideIcon } from "lucide-react";
-import { api } from "../../lib/api";
+import { Bell, Bot, ChevronRight, CircleHelp, Gauge, KeyRound, ShieldCheck, Wallet, type LucideIcon } from "lucide-react";
+import { api, type AiModelView } from "../../lib/api";
 import { useAppState } from "../../lib/state";
 import { PageHead } from "../../components/Section";
 import { Card } from "../../components/ui";
@@ -23,7 +23,9 @@ function Row({ to, icon: Icon, title, hint }: { to: string; icon: LucideIcon; ti
 export default function Account() {
   const { mode, authority, wallet, admin } = useAppState();
   const [exchanges, setExchanges] = useState<string[] | null>(null);
+  const [ai, setAi] = useState<AiModelView["connected"]>(null);
   useEffect(() => {
+    api.aiModel().then((v) => setAi(v.connected)).catch(() => {});
     Promise.all([api.settings(), api.exchanges()])
       .then(([s, v]) => setExchanges(v.exchanges.filter((e) => s.exchanges?.[e.id]?.hasKey).map((e) => e.label)))
       .catch(() => {});
@@ -44,6 +46,7 @@ export default function Account() {
         <h2 className="mb-2 font-display text-lg font-bold">Your choices</h2>
         <Card className="divide-y divide-slate-200 overflow-hidden dark:divide-slate-800">
           <Row to="/account/rules" icon={ShieldCheck} title="Trading rules" hint={mode === "live" ? `Real money. ${authority === "auto" ? "Beast trades by itself" : "Beast asks you first"}` : "Practice money. Risk, limits and going live"} />
+          <Row to="/account/ai" icon={Bot} title="AI model" hint={ai?.problem ? "Needs your attention" : ai?.model ? `Using ${ai.model}` : "Connect your own AI to suggest new strategies"} />
           <Row to="/account/app" icon={Bell} title="Alerts and currency" hint="Messages you get, and how prices are shown" />
           <Row to="/account/help" icon={CircleHelp} title="Help and tour" hint="Every feature explained in plain words" />
         </Card>
