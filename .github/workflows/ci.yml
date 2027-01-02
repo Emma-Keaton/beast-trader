@@ -23,7 +23,16 @@ jobs:
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
-      - run: npm test
+      - run: npm test 2>&1 | tee test.log
+        shell: bash
+      # The failing test and its reason, shown on the run's own page.
+      - if: failure()
+        shell: bash
+        run: |
+          [ -f test.log ] || exit 0
+          grep -nE '^ *not ok' test.log | head -8 | cut -d: -f1 | while read -r n; do
+            echo "::error title=Failing test::$(sed -n "$n,$((n + 24))p" test.log | sed 's/%/%25/g; s/\r//g' | head -c 3000 | awk '{ printf "%s%%0A", $0 }')"
+          done
 
   frontend:
     runs-on: ubuntu-latest
