@@ -47,3 +47,16 @@ if (process.env.DATA_DIR) {
     process.exit(1);
   }
 }
+
+// Test files run side by side, each in its own process. With one shared store,
+// a trade left by one file landed in another, depending on timing. So each file
+// gets its own folder, starting with only the trained model.
+if (process.env.NODE_TEST_CONTEXT && process.env.DATA_DIR) {
+  const { cpSync, existsSync } = await import("node:fs");
+  const { join, resolve } = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const shared = resolve(fileURLToPath(new URL("..", import.meta.url)), process.env.DATA_DIR);
+  const own = join(shared, "files", String(process.pid));
+  if (existsSync(join(shared, "models"))) cpSync(join(shared, "models"), join(own, "models"), { recursive: true });
+  process.env.DATA_DIR = own;
+}
