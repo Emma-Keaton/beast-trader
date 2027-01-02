@@ -76,14 +76,15 @@ test("trade size grows with the balance, except on-chain and past a limit the pe
   assert.equal(size({ practice: { start_usd: 10_000 }, trading_mode: "live" }), 100, "practice never changes a real trade");
 });
 
-test("starting again ends open trades, keeps the record, and is all or nothing", async () => {
+test("starting again ends open trades, keeps the record, and is all or nothing", async (t) => {
+  // A fast server does all of this within one moment.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const id = await user({ max_daily_loss_usd: 7 });
   await executeOrder(id, plan({ strategy: STRATEGY_IDS[0] }));
   await executeOrder(id, plan({ symbol: "ETH" }));
   assert.match(await restartPractice(id, 500, { priceOf: async (o) => (o.symbol === "ETH" ? null : 90) }), /ETH/);
   assert.equal((await findRows("orders", { device_id: id, status: "filled_paper" })).length, 2, "nothing was sold");
   assert.equal(await restartPractice(id, 500, { priceOf: async () => 90 }), null);
-  await new Promise((r) => setTimeout(r, 5));
   const a = await practiceAccount(id, { priceOf: async () => 90 });
   assert.deepEqual([a.start_usd, a.value_usd, a.result_usd, a.finished, a.open.length], [500, 500, 0, 0, 0]);
   assert.equal((await practiceRecord(id)).trades, 1, "a loss can't be wiped before unlocking real money");

@@ -107,6 +107,7 @@ export async function restartPractice(deviceId, startUsd, { priceOf = priceNow }
   const stuck = rows.find((r) => !(r.price > 0));
   if (stuck) return `We can't get a price for ${stuck.order.symbol} right now, so your open trades can't be ended. Please try again in a moment.`;
   for (const { order, price } of rows) await settleOrder(order, price, { why: "you started practice again", cost: costOf(order.venue), quiet: true });
-  await editSettings(deviceId, (s) => ({ ...s, practice: { start_usd: startUsd, since: new Date().toISOString() } }));
+  // A moment later than now, so the trades just ended above can't count in the new account.
+  await editSettings(deviceId, (s) => ({ ...s, practice: { start_usd: startUsd, since: new Date(Date.now() + 1).toISOString() } }));
   return null;
 }

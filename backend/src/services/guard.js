@@ -52,8 +52,8 @@ async function pauseForLoss(deviceId, lost, share) {
   if (first) await notice(deviceId, `⏸ <b>Beast has stopped buying</b>\nYour real-money trades have lost ${usd(lost)}, about ${Math.round(share * 100)}% of your money. Open trades are still watched and sold at their limits.\nNothing new is bought until you say so.`, "Look at it", "/");
 }
 
-/** The person has seen the loss and wants to go on. The count starts again from here. */
-export const goOn = (deviceId) => editSettings(deviceId, ({ loss_pause: _seen, ...s }) => ({ ...s, loss_since: new Date().toISOString() }));
+/** The person has seen the loss and wants to go on. The count starts again just after now, so the last loss is not in it. */
+export const goOn = (deviceId) => editSettings(deviceId, ({ loss_pause: _seen, ...s }) => ({ ...s, loss_since: new Date(Date.now() + 1).toISOString() }));
 
 /**
  * May this account buy with real money right now?

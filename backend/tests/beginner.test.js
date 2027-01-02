@@ -74,7 +74,7 @@ test("a tenth per trade, enough to begin, and nothing when the balance is unknow
   assert.deepEqual(names(await moneyChecks(d, { settings: {}, notionalUsd: 5, chain: "ethereum" }, { fundsOf: eth(200) })), []);
 });
 
-test("5% in a day stops the day, 20% stops until they say so", async () => {
+test("5% in a day stops the day, 20% stops until they say so", async (t) => {
   const d = await invite(id());
   const ask = async (usd) => names(await moneyChecks(d, { settings: (await getSettings(d)) ?? {}, notionalUsd: 5 }, { fundsOf: rich(usd) }));
   await putSettings(d, {});
@@ -90,8 +90,12 @@ test("5% in a day stops the day, 20% stops until they say so", async () => {
   assert.match(said[0].text, /stopped buying/);
   assert.deepEqual(await ask(5000), ["loss_pause"], "more money does not undo it");
   assert.equal(said.length, 1, "said once");
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  await loss(d, -20);
   await goOn(d);
-  assert.deepEqual(await ask(79), [], "counted afresh from here");
+  assert.deepEqual(await ask(79), ["day_loss"], "the day's own limit still holds");
+  t.mock.timers.tick(DAY);
+  assert.deepEqual(await ask(79), [], "counted afresh from here, without the loss of that same moment");
 });
 
 // ── fee wallet ────────────────────────────────────────────────────────────
