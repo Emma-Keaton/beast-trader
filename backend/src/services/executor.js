@@ -29,6 +29,9 @@ export function liveTradingEnabled() {
   return String(process.env.LIVE_TRADING_ENABLED ?? "").trim().toLowerCase() === "true";
 }
 
+/** Real-money arbitrage has a flag of its own, and needs the one above as well. */
+export const liveArbitrageEnabled = () => liveTradingEnabled() && String(process.env.LIVE_ARBITRAGE_ENABLED ?? "").trim().toLowerCase() === "true";
+
 /**
  * Execution planner + order executor.
  *
@@ -169,7 +172,7 @@ export async function executeOrder(deviceId, plan, opts = {}) {
   if (!plan) return null;
 
   if (plan.mode === "live") {
-    if (plan.venue === "arb") return insertRow("orders", { device_id: deviceId, ...plan, status: "blocked", note: "arbitrage uses practice money only" });
+    if (plan.venue === "arb") return insertRow("orders", { device_id: deviceId, ...plan, status: "blocked", note: "arbitrage needs two orders at once, so it can't be placed as a single one" });
     // Gate 3: deployment-level kill switch.
     if (!liveTradingEnabled()) {
       return insertRow("orders", {

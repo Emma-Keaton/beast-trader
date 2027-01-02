@@ -11,7 +11,7 @@
  */
 import { predictProbability } from "../ml/logistic.js";
 import { runOnnx, toOnnx } from "../ml/onnx.js";
-import { build } from "../ml/lab/build.js";
+import { build, isChoosy } from "../ml/lab/build.js";
 import { costOf, judge } from "../ml/lab/record.js";
 import { BAR_MS, FEATURES, STRATEGIES, STRATEGY_IDS, WARMUP, featuresAt, isInvented, levels, series, strategyOf, wants } from "../ml/lab/strategies.js";
 import { describe, ruleId, validRule } from "../ml/lab/inventor.js";
@@ -20,7 +20,8 @@ import { TtlCache } from "../core/cache.js";
 import { everyRow, findRows, insertNew, insertRow, loadState, saveState, updateWhere } from "../store.js";
 import { UNIVERSE, listedCoins, market, moodHistory } from "./bars.js";
 import { listedTicker, pairByAddress } from "./data.js";
-import { pickedCoins } from "./performers.js";
+import { isStable } from "./movers.js";
+import { pickedCoins, savedPools, watchList } from "./performers.js";
 import { newCoins } from "./newcoins.js";
 import { gather, priceIsOff, readEvidence } from "./evidence.js";
 import { sourceRecord, updateSourceRecord } from "./sourceRecord.js";
@@ -262,22 +263,29 @@ async function open(v, pick) {
   return (await insertNew("lab_trades", [t], ["version_id", "symbol", "chain", "bar_at"]))[0] ?? null;
 }
 
-/** Exchange coins, the standard list and the ones users picked: once per closed four-hour bar. */
-async function scanListed(versions, evidence, { bars, now, picked }) {
+/** A choosy strategy buys at most this many at once. Coins move together, so ten favourites are nearly one bet. */
+const MAX_SPOTS = 3;
+const closest = (rows) => rows.sort((a, b) => b.p - b.need - (a.p - a.need)).slice(0, 3).map(({ symbol, chain, p, need }) => ({ symbol, chain, score: Number(p.toFixed(3)), needs: Number(need.toFixed(3)) }));
+
+/** Exchange coins: the standard list, whatever is rising or busiest, and the ones users picked. Once per closed four-hour bar. */
+async function scanListed(versions, evidence, { bars, now, picked, watched }) {
   const lastClose = Math.floor(now / BAR_MS) * BAR_MS;
   if (now - lastClose > ENTRY_WINDOW_MS) return [];
   const done = await loadState("lab_scan");
   if (done?.bar === lastClose && !bars) return [];
-  const data = bars ?? (await market([...UNIVERSE, ...picked.listed], 260, { gapMs: 100 }));
+  const more = watched ?? (bars ? [] : await watchList().catch((err) => (console.warn("[lab] watch list:", err.message), [])));
+  const data = bars ?? (await market([...new Set([...UNIVERSE, ...more, ...picked.listed])], 260, { gapMs: 100 }));
   if (!data.BTC) throw new Error("no Bitcoin prices, so the market cannot be judged");
   const btc = series(data.BTC);
   const holding = new Set((await findRows("lab_trades", { status: "open" }, { limit: 1000 })).filter((t) => !t.skipped_reason).map((t) => `${t.version_id}:${t.symbol}`));
   const opened = [];
+  const liked = [];
+  let looked = 0;
   for (const [symbol, list] of Object.entries(data)) {
     const c = series(list);
     const i = c.n - 1;
     if (i < WARMUP) continue; // too new to judge
-    const extra = !UNIVERSE.includes(symbol);
+    const extra = !UNIVERSE.includes(symbol) && !more.includes(symbol);
     const price = evidence.listed[symbol]?.price;
     // Only the bar that just closed counts, and only if the price is still near it.
     if (c.t[i] + BAR_MS !== lastClose || !(price > 0) || Math.abs(price - c.close[i]) > 0.5 * c.atr[i]) continue;
@@ -286,18 +294,26 @@ async function scanListed(versions, evidence, { bars, now, picked }) {
       continue;
     }
     const e = readEvidence(evidence, { symbol }, now);
+    looked++;
     const x = featuresAt(c, i, btc, btc.n - 1, { mood: e.mood, flow: e.flow, funding: e.funding * 1e4 });
     for (const v of versions) {
       if (holding.has(`${v.id}:${symbol}`) || !wants(v.strategy, v.params, c, i, btc, btc.n - 1)) continue;
       const p = await score(v, x);
       const unlikely = p !== null && p < Number(v.threshold);
       const { stop, target } = levels(v.strategy, v.params, price, c.atr[i]);
-      opened.push(await open(v, {
+      const trade = {
         symbol, entry_price: price, stop_loss: stop, take_profit: target, probability: p, features: x, evidence: extra ? { ...e, picked: true } : e,
         skipped_reason: unlikely ? UNLIKELY : e.against, bar_at: new Date(lastClose).toISOString(), due_at: new Date(now + v.params.maxBars * BAR_MS).toISOString(),
-      }));
+      };
+      if (!isChoosy(v.strategy)) opened.push(await open(v, trade));
+      else if (p !== null) liked.push({ v, trade, symbol, chain: "cex", p, need: Number(v.threshold) });
     }
   }
+  // It turns down nearly everything, so only its favourites are written down.
+  for (const list of Map.groupBy(liked, (l) => l.v.id).values()) {
+    for (const l of list.filter((x) => x.p >= x.need).sort((a, b) => b.p - a.p).slice(0, MAX_SPOTS)) opened.push(await open(l.v, l.trade));
+  }
+  await saveState("watch_listed", { at: now, coins: looked, closest: closest(liked.filter((l) => l.v.status === "active")) });
   await saveState("lab_scan", { bar: lastClose });
   return opened.filter(Boolean);
 }
@@ -313,7 +329,16 @@ export function onchainProblem(pair) {
   return null;
 }
 
-/** What the on-chain model sees, in the order `STRATEGIES.onchain.features` names it. */
+/** What rules a coin out for the strategy that scores every coin. Only what makes it unsellable, or not worth scoring. */
+export function scoutProblem(pair) {
+  if (!(pair.liquidity_usd >= profileFor(pair.chain).minLiquidityUsd)) return "too little money in the pool";
+  if (!(pair.volume_h24 >= 0.1 * pair.liquidity_usd) || !(pair.buys_1h + pair.sells_1h >= 10)) return "too little trading";
+  if (isStable(pair.symbol) || !(Math.abs(pair.change_24h) >= 2)) return "it hardly moves";
+  if (!(Math.abs(pair.change_1h) <= 30 && pair.change_24h <= 150)) return "moving too wildly";
+  return null;
+}
+
+/** What the on-chain models see, in the order `STRATEGIES.onchain.features` names it. */
 export const onchainInputs = (pair, { btc = 0, mood = 0, flow = 0 }) =>
   [pair.change_1h / 100, pair.change_24h / 100, Math.log10(pair.liquidity_usd), pair.buys_1h / (pair.buys_1h + pair.sells_1h || 1), pair.volume_h24 / pair.liquidity_usd, btc / 100, mood, flow]
     .map((n) => (Number.isFinite(n) ? n : 0));
@@ -353,6 +378,46 @@ async function scanOnchain(v, evidence, { now, picked, fresh = [], pairOf = pair
   return opened.filter(Boolean);
 }
 
+/** Every coin the collector reads, on all chains. Scored from the saved reading first, so only the favourites cost a request. */
+async function scanScout(v, evidence, { now, poolsOf = savedPools, pairOf = pairByAddress, safe = checkToken }) {
+  const pools = (await poolsOf()).filter((p) => isTokenAddress(p.chain, p.address) && !scoutProblem(p));
+  const chains = new Set(pools.map((p) => p.chain)).size;
+  const need = Number(v.threshold);
+  const btc = evidence.listed.BTC?.change_24h ?? 0;
+  const judged = async (pair) => {
+    const e = readEvidence(evidence, { symbol: pair.symbol, address: pair.address }, now);
+    const x = onchainInputs(pair, { btc, mood: e.mood, flow: e.flow });
+    return { e, x, p: await score(v, x) };
+  };
+  const liked = [];
+  // Until it has learned enough there is no model, and it only watches.
+  if (v.model || v.onnx) for (const pair of pools) liked.push({ pair, symbol: pair.symbol, chain: pair.chain, need, ...(await judged(pair)) });
+  if (v.status === "active") await saveState("watch_onchain", { at: now, coins: pools.length, chains, closest: closest(liked) });
+  const holding = new Set((await findRows("lab_trades", { status: "open", strategy: v.strategy }, { limit: 1000 })).filter((t) => t.version_id === v.id).map((t) => t.token_mint));
+  const opened = [];
+  for (const { pair: saved } of liked.filter((l) => l.p >= need && !holding.has(l.pair.address)).sort((a, b) => b.p - a.p).slice(0, 6)) {
+    if (opened.length >= MAX_SPOTS) break;
+    const pair = await pairOf(saved.chain, saved.address).catch(() => null);
+    if (!(pair?.price_usd > 0) || scoutProblem(pair)) continue;
+    const { e, x, p } = await judged(pair); // minutes later, it may look different
+    if (!(p >= need) || (await safe(saved.chain, saved.address).catch((err) => [err.message])).length) continue;
+    const { stop, target } = levels(v.strategy, v.params, pair.price_usd);
+    const row = await open(v, {
+      symbol: pair.symbol, chain: saved.chain, token_mint: saved.address, venue: "dex", entry_price: pair.price_usd, stop_loss: stop, take_profit: target,
+      probability: p, features: x, evidence: e, skipped_reason: e.against, bar_at: new Date(Math.floor(now / BAR_MS) * BAR_MS).toISOString(), due_at: new Date(now + v.params.maxBars * BAR_MS).toISOString(),
+    });
+    if (row) opened.push(row);
+  }
+  return opened;
+}
+
+/** How much of the market the AI is looking at, and which coins come closest to a purchase. */
+export async function watching(now = Date.now()) {
+  const [listed, onchain] = await Promise.all([loadState("watch_listed"), loadState("watch_onchain")]);
+  const part = (w, maxAge) => (w && now - w.at < maxAge ? { ...w, at: new Date(w.at).toISOString() } : null);
+  return { listed: part(listed, 9 * HOUR), onchain: part(onchain, HOUR) };
+}
+
 /** Look for purchases and open practice trades. Builds the strategies first if there are none. */
 export async function scan(opts = {}) {
   const now = opts.now ?? Date.now();
@@ -362,8 +427,9 @@ export async function scan(opts = {}) {
     versions = await inUse();
   }
   const [evidence, picked, fresh] = await Promise.all([opts.evidence ?? gather(), pickedCoins().catch((err) => (console.warn("[lab] picked coins:", err.message), { listed: [], onchain: [] })), newCoins(now).then((r) => r.coins).catch(() => [])]);
-  const [chain, listed] = [versions.filter((v) => v.strategy === "onchain"), versions.filter((v) => v.strategy !== "onchain")];
-  const results = await Promise.allSettled([scanListed(listed, evidence, { ...opts, now, picked }), ...chain.map((v) => scanOnchain(v, evidence, { fresh, ...opts, now, picked }))]);
+  const on = (id) => versions.filter((v) => v.strategy === id);
+  const listed = versions.filter((v) => !strategyOf(v.strategy).onchain);
+  const results = await Promise.allSettled([scanListed(listed, evidence, { ...opts, now, picked }), ...on("onchain").map((v) => scanOnchain(v, evidence, { fresh, ...opts, now, picked })), ...on("scout").map((v) => scanScout(v, evidence, { ...opts, now }))]);
   for (const r of results) if (r.status === "rejected") console.warn("[lab] scan failed:", r.reason?.message);
   const opened = results.flatMap((r) => r.value ?? []);
   if (opened.length) forget();
@@ -410,7 +476,7 @@ export function standings() {
     return Promise.all([...STRATEGY_IDS, ...own].map(async (id) => {
       const v = active.find((x) => x.strategy === id);
       const invented = isInvented(id);
-      const { practiceOnly = false, arbitrage = false } = strategyOf(id);
+      const { practiceOnly = false, arbitrage = false, choosy = false } = strategyOf(id);
       const { name, plain } = invented ? describe(v.params) : STRATEGIES[id];
       if (!v) return { id, name, plain, level: "preparing", missing: [], open: 0 };
       const [practice, open] = await Promise.all([settledOf(v.id), findRows("lab_trades", { version_id: v.id, status: "open" }, { limit: 500 })]);
@@ -420,6 +486,8 @@ export function standings() {
         by_ai: invented,
         arbitrage,
         practice_only: practiceOnly,
+        /** It scores every coin, and has not seen enough endings to begin. */
+        collecting: choosy && !v.model && !v.onnx,
         open: open.filter((t) => !t.skipped_reason).length,
         version: { id: v.id, since: v.activated_at, model: Boolean(v.model || v.onnx), onnx: Boolean(v.onnx), filters: Number(v.threshold) > 0, trained_on: v.backtest?.trained_on ?? null, source: v.source },
         trial: testing.some((x) => x.strategy === id),
@@ -457,7 +525,7 @@ async function blockedRecord() {
 }
 
 export async function report() {
-  const [strategies, sources, blocked, last, recent, arbitrage, writing] = await Promise.all([
+  const [strategies, sources, blocked, last, recent, arbitrage, writing, watch] = await Promise.all([
     standings(),
     sourceRecord(),
     blockedRecord(),
@@ -465,12 +533,14 @@ export async function report() {
     findRows("lab_trades", {}, { order: "opened_at.desc", limit: 60 }),
     arbitrageView(),
     loadState("inventor"),
+    watching(),
   ]);
   const active = new Set(strategies.map((s) => s.version?.id));
   const { referee = null, users_trades = 0, at = null } = await brain();
   return {
     strategies,
     arbitrage,
+    watching: watch,
     /** What the last round of writing strategies tried. */
     writing: writing ? { at: writing.at, tried: writing.tried, checked: writing.checked, added: writing.added } : null,
     referee: { at, users_trades, has_vote: Boolean(referee?.helps), record: referee?.record ?? null },

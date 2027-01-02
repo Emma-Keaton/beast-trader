@@ -114,8 +114,8 @@ test("the daily summary keeps practice and real results apart and skips quiet us
   await insertRow("orders", { ...base, symbol: "ETH", mode: "paper", pnl_usd: -2 });
   await insertRow("orders", { ...base, symbol: "BTC", mode: "live", pnl_usd: -1 });
   const text = await dailySummary(`tg:${id}`);
-  assert.match(text, /LIVE<\/b>: 1 opened, 1 finished\nResult -\$1 · 0 of 1/);
-  assert.match(text, /Practice<\/b>: 2 opened, 2 finished\nResult \+\$3 · 1 of 2 won\nBest SOL \+\$5, worst ETH -\$2/);
+  assert.match(text, /LIVE<\/b>: 1 opened, 1 finished\nResult -\$1\.00 · 0 of 1/);
+  assert.match(text, /Practice<\/b>: 2 opened, 2 finished\nResult \+\$3\.00 · 1 of 2 won\nBest SOL \+\$5\.00, worst ETH -\$2\.00/);
   sent.length = 0;
   await sendDailySummaries();
   const to = sent.map((s) => s.chat_id);

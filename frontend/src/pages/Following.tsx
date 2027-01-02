@@ -133,7 +133,7 @@ export default function Following() {
       {failed && <p role="alert" className="rounded-control bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">We can't reach the server right now. This page keeps trying by itself.</p>}
       {!items ? (failed ? null : <SkeletonRows n={2} h="h-20" />) : items.length === 0 ? (
         <div className="space-y-4 text-center">
-          <Empty title="You haven't added any coins yet" hint="Beast already trades its own list of large coins for you. Add others here if you want them traded too." />
+          <Empty title="You haven't added any coins yet" hint="Beast already looks across the market for you. Add others here if you want them traded too." />
           <Link to="/discover" className="btn-primary">Find coins</Link>
         </div>
       ) : (
@@ -141,7 +141,7 @@ export default function Following() {
         <Card className="px-5 py-3">
           <Switch
             title="Trade only the coins I picked"
-            hint={!onlyMine ? "Off. Beast also trades its own list of large coins." : picked ? `On. Beast looks at ${picked === 1 ? "1 coin" : `${picked} coins`} and leaves everything else alone.` : "On, but no coin below is switched on, so Beast buys nothing."}
+            hint={!onlyMine ? "Off. Beast also trades coins it finds itself." : picked ? `On. Beast looks at ${picked === 1 ? "1 coin" : `${picked} coins`} and leaves everything else alone.` : "On, but no coin below is switched on, so Beast buys nothing."}
             checked={onlyMine === true}
             disabled={onlyMine === null || busy === "only" || (!onlyMine && !picked)}
             onChange={(on) => void restrict(on)}

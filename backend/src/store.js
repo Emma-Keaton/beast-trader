@@ -379,9 +379,10 @@ const inRange = (row, col, op, v) => {
 };
 
 /** Rows matching every filter, newest first. `range` holds `[column, "gte" | "lte" | "not.is", value]`. */
-export async function findRows(table, where = {}, { order = "created_at.desc", limit = 100, offset = 0, since = null, range = [] } = {}) {
+export async function findRows(table, where = {}, { order = "created_at.desc", limit = 100, offset = 0, since = null, range = [], select = null } = {}) {
   if (usingSupabase) {
     const qs = new URLSearchParams([
+      ...(select ? [["select", select]] : []),
       ...Object.entries(where).map(([k, v]) => [k, `eq.${v}`]),
       ...(since ? [[since[0], `gte.${since[1]}`]] : []),
       ...range.map(([col, op, v]) => [col, `${op}.${v}`]),

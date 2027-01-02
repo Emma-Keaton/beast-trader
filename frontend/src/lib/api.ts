@@ -254,11 +254,17 @@ export interface Strategy {
   /** Written by the AI itself during weekly training. */
   by_ai?: boolean;
   arbitrage?: boolean;
+  /** It has no model yet, so it only watches. */
+  collecting?: boolean;
   open: number;
   /** A newer version is being tried beside this one. */
   trial?: boolean;
   on: boolean;
 }
+
+/** What the AI looked at last. `score` is its chance of a win, and it buys from `needs` up. */
+export interface Watched { at: string; coins: number; chains?: number; closest: { symbol: string; chain: string; score: number; needs: number }[] }
+export interface Watching { listed: Watched | null; onchain: Watched | null }
 
 export interface LabTrade {
   id: string;
@@ -283,6 +289,8 @@ export interface StrategyReport {
     gaps: { coins: number; exchanges: string[]; best: { symbol: string; buy: string; sell: string; net: number }[] };
     fees: { open: number; best: { symbol: string; yearly: number }[] };
   } | null;
+  /** `open`: the owner allows it. `live`: this user trades real money without being asked. */
+  real_arbitrage?: { open: boolean; on: boolean; live: boolean; stopped: { at: string; reason: string } | null };
   /** The last time the AI wrote strategies. */
   writing?: { at: string; tried: number; checked: number; added: string[] } | null;
   trades: LabTrade[];
@@ -327,6 +335,7 @@ export const api = {
   disconnectExchange: (id: string) => request<{ settings: DeviceSettings; open_positions: number }>(`/api/exchanges/${encodeURIComponent(id)}`, { method: "DELETE" }),
   trending: () => request<Token[]>("/api/markets/trending"),
   performers: (window: Period) => request<Performers>(`/api/markets/performers?window=${window}`),
+  watching: () => request<Watching>("/api/markets/watching"),
   newCoins: () => request<NewCoins>("/api/markets/new"),
   chains: () => request<ChainVolume[]>("/api/markets/chains"),
   fx: () => request<FxRates>("/api/fx"),
@@ -478,6 +487,7 @@ export interface AdminOverview {
   database: { connected: boolean; detail: string };
   network: string;
   live_enabled: boolean;
+  live_arbitrage_enabled?: boolean;
   wallets_enabled: boolean;
   safety: { halted: boolean; exitsHalted: boolean; reason: string; at: string | null; stops: { id: string; state: "closed" | "warning" | "open"; reason: string }[] };
   users: { total: number; new_24h: number; live: number; blocked: number };
@@ -705,6 +715,7 @@ export interface FxRates {
 export interface DeviceSettings {
   autopilot?: boolean;
   only_my_coins?: boolean;
+  real_arbitrage?: boolean;
   trading_mode?: "paper" | "live";
   max_order_usd?: number;
   auto_trade_min_confidence?: number;

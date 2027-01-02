@@ -61,11 +61,21 @@ async function tradable() {
     });
 }
 
+/** Coins the AI also watches beyond the standard list, a third each: today's risers, the week's risers, and the most traded. */
+export function toWatch(rows, max = 30) {
+  const others = rows.filter((t) => !t.by_default);
+  const top = (key) => others.filter((t) => t[key] > 0).sort((a, b) => b[key] - a[key]).slice(0, max / 3).map((t) => t.symbol);
+  const chosen = new Set([...top("change_24h"), ...top("change_7d")]);
+  for (const t of others.sort((a, b) => b.volume_h24 - a.volume_h24)) if (chosen.size < max) chosen.add(t.symbol);
+  return [...chosen];
+}
+export const watchList = async () => toWatch(await tradable());
+
 const isDex = (chain) => CHAIN_PROFILES[chain]?.kind === "dex";
 
 /** Pools the collector saved in its last rounds. Unlike the live sweep, these cover every chain Beast trades on. */
-async function savedPools() {
-  const rows = await findRows("dex_snapshots", {}, { order: "ts.desc", limit: 1000, since: ["ts", new Date(Date.now() - 30 * 60_000).toISOString()] });
+export async function savedPools() {
+  const rows = await findRows("dex_snapshots", {}, { order: "ts.desc", limit: 1000, select: "symbol,chain,address,pair_address,ts,price_usd,price_change_1h,price_change_24h,liquidity_usd,volume_usd,buys_1h,sells_1h", since: ["ts", new Date(Date.now() - 30 * 60_000).toISOString()] });
   const seen = new Map();
   for (const p of rows) {
     const key = `${p.chain}:${p.address}`;
@@ -73,6 +83,7 @@ async function savedPools() {
     if (!seen.has(key)) seen.set(key, {
       symbol: p.symbol, name: p.symbol, chain: p.chain, address: p.address, source: "dexscreener", pair_address: p.pair_address, price_usd: Number(p.price_usd),
       change_1h: Number(p.price_change_1h), change_24h: Number(p.price_change_24h), liquidity_usd: Number(p.liquidity_usd), volume_h24: Number(p.volume_usd),
+      buys_1h: p.buys_1h, sells_1h: p.sells_1h,
     });
   }
   return [...seen.values()];

@@ -88,7 +88,9 @@ export const STRATEGY_NAMES: Record<string, string> = {
   breakout: "New highs",
   dip: "Buy the dip",
   surge: "Follow big money",
+  spotter: "AI entry points",
   onchain: "Rising on-chain coins",
+  scout: "On-chain entry points",
   arb_gap: "Price gaps between exchanges",
   arb_carry: "Collect futures fees",
 };

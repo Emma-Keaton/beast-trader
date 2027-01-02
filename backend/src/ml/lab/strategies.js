@@ -53,13 +53,36 @@ export const STRATEGIES = {
       return c.volume[i] > p.times * c.avgVolume[i] && c.close[i] > c.open[i] && range > 0 && (c.close[i] - c.low[i]) / range > 0.66;
     },
   },
+  /**
+   * No pattern of its own: every coin is a candidate at every bar, and the model
+   * alone decides. So it learns from all market movements, not only from the
+   * moments another rule picked out, and it must be choosy.
+   */
+  spotter: {
+    name: "AI entry points",
+    plain: "Scores every coin it watches, every four hours, and buys only the few moments its model likes best.",
+    choosy: true,
+    skip: 0.9,
+    /** When learning from history, bars left out between two examples of one coin. Neighbours teach nearly the same. */
+    rest: 20,
+    variants: withMarket([...EXITS, { stop: 2, target: 2, maxBars: 12 }]),
+    enter: () => true,
+  },
   /** Decentralised coins have no long free price history, so this one is judged on practice trades only. */
   onchain: {
     name: "Rising on-chain coins",
     plain: "Buys newer coins that many people are buying at once, with enough money in the pool to sell again.",
-    practiceOnly: true,
+    practiceOnly: true, onchain: true,
     features: ["change_1h", "change_24h", "liquidity", "buy_share", "turnover", "btc_24h", "mood", "money_flow"],
     params: { stopPct: 0.12, targetPct: 0.25, maxBars: 12 },
+  },
+  /** The same idea on-chain. It learns from every pool reading the app collected, on all seven chains. */
+  scout: {
+    name: "On-chain entry points",
+    plain: "Scores every coin it watches on seven chains, every ten minutes, and buys only the few its model likes best.",
+    practiceOnly: true, onchain: true, choosy: true, skip: 0.9,
+    features: ["change_1h", "change_24h", "liquidity", "buy_share", "turnover", "btc_24h", "mood", "money_flow"],
+    params: { stopPct: 0.08, targetPct: 0.15, maxBars: 6 },
   },
   /** Arbitrage follows a fixed rule in services/arbitrage.js, so there is nothing to train. */
   arb_gap: {
@@ -213,6 +236,6 @@ export function featuresAt(c, i, btc, j, { mood = 0, flow = 0, funding = 0 } = {
 
 /** Stop and target prices for an entry at `price`. */
 export function levels(id, params, price, atr) {
-  if (id === "onchain") return { stop: price * (1 - params.stopPct), target: price * (1 + params.targetPct) };
+  if (params.stopPct) return { stop: price * (1 - params.stopPct), target: price * (1 + params.targetPct) };
   return { stop: Math.max(price - params.stop * atr, price * 0.5), target: price + params.target * atr };
 }

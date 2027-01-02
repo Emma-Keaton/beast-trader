@@ -25,6 +25,7 @@ import { FIRST_MONTH, load, update } from "../src/ml/data/archive.js";
 import { fetchStored, store, stored } from "../src/ml/data/vault.js";
 import { build } from "../src/ml/lab/build.js";
 import { askForIdeas, describe } from "../src/ml/lab/inventor.js";
+import { LIBRARY } from "../src/ml/lab/library.js";
 import { FEATURES, STRATEGIES, STRATEGY_IDS, isInvented, series } from "../src/ml/lab/strategies.js";
 import { buildWide, inventWide, stretches } from "../src/ml/lab/wide.js";
 import { UNIVERSE, closedBars, moodHistory } from "../src/services/bars.js";
@@ -56,6 +57,7 @@ const mood = await moodHistory();
 const practice = {};
 let fills = null;
 let replays = [];
+let scouted = [];
 /** Strategies the app wrote in earlier weeks: `{ id: rule }`. Retired ones are only remembered, so they are not written again. */
 const own = {};
 let known = new Set();
@@ -68,7 +70,7 @@ if (!check) {
   const { realFills } = await import("../src/services/lessons.js");
   fills = await realFills();
   log(`real purchases: ${JSON.stringify(fills)}`);
-  const { replayOnchain } = await import("../src/ml/data/onchain.js");
+  const { replayOnchain, replayReadings } = await import("../src/ml/data/onchain.js");
   const learners = [...STRATEGY_IDS.filter((id) => !STRATEGIES[id].arbitrage), ...Object.keys(own)];
   for (const id of learners) practice[id] = await practiceOf(id, { max: 10_000 });
   log(`practice trades: ${learners.map((id) => `${id} ${practice[id].length}`).join(", ")}`);
@@ -83,6 +85,13 @@ if (!check) {
   await store(file, JSON.stringify(next));
   replays = next.replays;
   log(`${replays.length} on-chain replays, ${replays.length - (earlier?.replays.length ?? 0)} new`);
+  // Every coin on every chain, whether or not a rule liked it.
+  const SCOUT = "scout-replays.json";
+  const before = (await stored()).includes(SCOUT) ? JSON.parse(await fetchStored(SCOUT)) : null;
+  const all = await replayReadings(before, { btc: change, moodAt: mood.at });
+  await store(SCOUT, JSON.stringify(all));
+  scouted = all.replays;
+  log(`${scouted.length} market readings followed to their end on all chains, ${scouted.length - (before?.replays.length ?? 0)} new, ${all.lost} lost sight of`);
 }
 
 const data = load(dir, { from });
@@ -91,11 +100,12 @@ const extraCost = Math.max(0, fills?.cex.extra ?? 0);
 const ideas = await askForIdeas(config.llm).catch((err) => (log(`no ideas from the language model: ${err.message}`), []));
 if (ideas.length) log(`${ideas.length} ideas from the language model`);
 // A new seed each week, so each run looks somewhere else.
-const written = inventWide(data, { core: UNIVERSE, moodAt: mood.at, extraCost, known, ideas, seed: Math.floor(Date.now() / (7 * 86_400_000)), budgetMs: 15 * 60_000, log });
+const written = inventWide(data, { core: UNIVERSE, moodAt: mood.at, extraCost, known, ideas: [...LIBRARY, ...ideas], seed: Math.floor(Date.now() / (7 * 86_400_000)), budgetMs: 15 * 60_000, log });
 const rules = { ...own, ...Object.fromEntries(written.made.map((m) => [m.id, m.rule])) };
 const nameOf = (id) => (rules[id] ? describe(rules[id]).name : STRATEGIES[id].name);
 const built = buildWide([...STRATEGY_IDS.filter((id) => !STRATEGIES[id].practiceOnly), ...Object.keys(rules)], data, { moodAt: mood.at, core: UNIVERSE, practice, extraCost, rules, log });
 built.onchain = build("onchain", {}, { practice: practice.onchain ?? [], replays });
+built.scout = build("scout", {}, { practice: practice.scout ?? [], replays: scouted });
 // Minutes of calculating leave dead connections behind. This lets them be noticed and dropped.
 const settleDown = () => new Promise((r) => setTimeout(r, 1000));
 await settleDown();
@@ -105,7 +115,7 @@ const line = (name, r) => `| ${name} | ${r.trades} | ${pct(r.win_rate)} | ${pct(
 const table = [`Dataset ${data.id}: ${Object.keys(data.coins).length} coins, ${data.months[0]} to ${data.months.at(-1)}. Results on the last quarter, never trained on, after costs.`, "", "| Strategy | Trades | Won | Average trade | Average day | Sure it makes money |", "|---|---|---|---|---|---|"];
 for (const [id, b] of Object.entries(built)) {
   if (!b?.backtest.every_coin) continue;
-  table.push(line(`${nameOf(id)}, every coin`, b.backtest.every_coin), line(`${nameOf(id)}, every coin, no model`, b.backtest.every_coin_unfiltered), line(`${nameOf(id)}, the ${UNIVERSE.length} coins the app trades`, b.backtest.held_out));
+  table.push(line(`${nameOf(id)}, every coin`, b.backtest.every_coin), line(`${nameOf(id)}, every coin, no model`, b.backtest.every_coin_unfiltered), line(`${nameOf(id)}, coins the app would watch`, b.backtest.held_out));
 }
 table.push("", `The app wrote ${written.tried} new rules, checked the best ${written.checked} on prices they had not seen, and kept ${written.made.length}.`, ...written.made.map((m) => `- **${m.name}**: ${m.plain}`));
 console.log(`\n${table.join("\n")}\n`);

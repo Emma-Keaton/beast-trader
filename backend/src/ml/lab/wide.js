@@ -8,7 +8,7 @@
  * them at once would not fit in memory.
  */
 import { certainty, summary } from "./record.js";
-import { lessons, replay, thresholdOf, train } from "./build.js";
+import { isChoosy, lessons, replay, skipOf, thresholdOf, train, walkForward } from "./build.js";
 import { predictProbability } from "../logistic.js";
 import { FEATURES, STRATEGIES, WARMUP, series } from "./strategies.js";
 import { invent } from "./inventor.js";
@@ -18,6 +18,8 @@ const DAY = 86_400_000;
 const MIN_DOLLARS = 50_000;
 /** Thinner coins cost more to get in and out of. Fixed in advance, never tuned to results. */
 const costFor = (dollars) => (dollars >= 1_000_000 ? 0.003 : dollars >= 200_000 ? 0.005 : 0.008);
+/** Coins traded at least this much per four hours ($1 million a day) are ones the app may be watching. */
+const WATCHED_DOLLARS = 1_000_000 / 6;
 /** Funding has a history here. Only the flow of large trades still has none. */
 const UNKNOWN = [FEATURES.indexOf("money_flow")];
 
@@ -125,7 +127,7 @@ export function buildWide(ids, data, { moodAt = () => 0, core = [], practice = {
         const c = series(bars);
         const dollars = series(bars.map((b) => ({ ...b, c: b.c * b.v }))).sma(30);
         const allowed = (i) => dollars[i] >= MIN_DOLLARS;
-        yield { symbol, c, ctx: { btc, btcIndex, moodAt, fundingAt, ended, allowed, costAt: (i) => costFor(dollars[i]) + extraCost } };
+        yield { symbol, c, ctx: { btc, btcIndex, moodAt, fundingAt, ended, allowed, watchedAt: (i) => isCore.has(symbol) || dollars[i] >= WATCHED_DOLLARS, costAt: (i) => costFor(dollars[i]) + extraCost } };
       }
     }
   }
@@ -176,14 +178,16 @@ export function buildWide(ids, data, { moodAt = () => 0, core = [], practice = {
     const all = trades[id].sort((a, b) => a.t - b.t);
     const early = all.filter((r) => r.end <= cutA);
     const middle = all.filter((r) => r.t >= cutA && r.end <= cutB);
-    const late = all.filter((r) => r.t >= cutB);
+    const testFrom = isChoosy(id) ? cutA : cutB;
+    const late = all.filter((r) => r.t >= testFrom);
     const first = train(early);
-    const gate = thresholdOf(first, early);
+    const gate = thresholdOf(first, early, skipOf(id));
     const passes = (r) => predictProbability(first, r.x) >= gate;
     const kept = middle.filter(passes);
     const helps = byDay(kept).length >= 30 && mean(byDay(kept)) > mean(byDay(middle));
-    const lateKept = helps ? late.filter(passes) : late;
-    const own = lateKept.filter((r) => isCore.has(r.symbol));
+    const filters = helps || isChoosy(id);
+    const lateKept = isChoosy(id) ? walkForward(all, skipOf(id)) : filters ? late.filter(passes) : late;
+    const own = lateKept.filter((r) => r.watched);
     const lived = practice[id] ?? [];
     const lesson = lessons(all, lived, UNKNOWN);
     const model = train(lesson);
@@ -191,19 +195,19 @@ export function buildWide(ids, data, { moodAt = () => 0, core = [], practice = {
     out[id] = {
       params: chosen[id].params,
       model,
-      threshold: helps ? thresholdOf(model, lesson) : 0,
+      threshold: filters ? thresholdOf(model, lesson, skipOf(id)) : 0,
       trades: all,
       backtest: {
         dataset: data.id,
         from: new Date(from).toISOString(),
-        held_out_from: new Date(cutB).toISOString(),
+        held_out_from: new Date(testFrom).toISOString(),
         coins: new Set(all.map((r) => r.symbol)).size,
         variants_tried: variantsOf(id).length,
         model_helps: helps,
         trained_on: { history: all.length, practice: lived.length },
-        // Judged on the coins the app buys. `every_coin` says whether the idea holds in general.
+        // Judged on the coins the app watches. `every_coin` says whether the idea holds in general.
         held_out: summary(own.map((r) => r.ret)),
-        held_out_unfiltered: summary(late.filter((r) => isCore.has(r.symbol)).map((r) => r.ret)),
+        held_out_unfiltered: summary(late.filter((r) => r.watched).map((r) => r.ret)),
         every_coin: report(lateKept),
         every_coin_unfiltered: report(late),
         returns: own.map((r) => Number(r.ret.toFixed(5))).slice(-400),

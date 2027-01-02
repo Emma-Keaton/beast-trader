@@ -150,7 +150,7 @@ export function BuyModal({ token, onClose }: { token: Buyable; onClose: () => vo
 }
 
 const Figure = ({ label, children }: { label: string; children: React.ReactNode }) => (
-  <div><dt className="text-xs text-slate-500 dark:text-slate-400">{label}</dt><dd className="tnum mt-0.5 font-mono text-sm font-semibold">{children}</dd></div>
+  <div><dt className="text-xs text-slate-500 dark:text-slate-400">{label}</dt><dd className="tnum mt-0.5 whitespace-nowrap font-mono text-sm font-semibold">{children}</dd></div>
 );
 
 /** Home page: what the money in use is worth, whether Beast is trading it, and on which coins. */
@@ -182,7 +182,7 @@ export function MoneyCard({ live, account: a, onAccount, report, picks, onAutopi
 
   const coins = picks === null || !report ? "Loading"
     : report.only_my_coins ? (picks ? `Only the ${picks === 1 ? "coin" : `${picks} coins`} you picked` : "None. Pick a coin to begin")
-      : picks ? `Beast's own list, and ${picks} you picked` : "Beast's own list of large coins";
+      : picks ? `What Beast finds, and ${picks} you picked` : "Whatever Beast finds across the market";
 
   return (
     <Card className={cx("p-5", live && "!border-red-600/70")}>
@@ -199,7 +199,7 @@ export function MoneyCard({ live, account: a, onAccount, report, picks, onAutopi
           <p className={cx("tnum mt-1 text-sm font-semibold", pnlTone(a.result_usd))}>
             {fmtSigned(a.result_usd, amount)} {a.result_pct !== null && `(${pct(a.result_pct)}) `}<span className="font-normal text-slate-500 dark:text-slate-400">{a.start_usd === null ? "from trades Beast placed for you" : `since you started with ${amount(a.start_usd)}`}</span>
           </p>
-          <dl className="mt-4 grid grid-cols-3 gap-3">
+          <dl className="mt-4 flex flex-wrap justify-between gap-x-6 gap-y-3">
             <Figure label="Free to use">{a.cash_usd === null ? "Not known" : amount(a.cash_usd)}</Figure>
             <Figure label="Open trades"><span className={pnlTone(a.open_usd)}>{fmtSigned(a.open_usd, amount)}</span></Figure>
             <Figure label="Finished"><span className={pnlTone(a.finished_usd)}>{fmtSigned(a.finished_usd, amount)}</span></Figure>

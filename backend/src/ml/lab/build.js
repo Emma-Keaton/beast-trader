@@ -8,13 +8,17 @@
  * is only ever measured.
  */
 import { fit, predictProbability } from "../logistic.js";
-import { BAR_MS, FEATURES, STRATEGIES, WARMUP, featuresAt, levels, series, wants } from "./strategies.js";
+import { BAR_MS, FEATURES, STRATEGIES, WARMUP, featuresAt, levels, series, strategyOf, wants } from "./strategies.js";
 import { costOf, summary } from "./record.js";
 
 const MIN_TRAIN_TRADES = 60;
+export const CHOOSY_MIN = { trades: 300, days: 10 };
 const EPOCHS = 200;
 /** The model skips the trades it likes least. Fixed in advance, never tuned to results. */
 const SKIP_SHARE = 0.4;
+/** A choosy strategy has no rule but its model, so the model's word always counts and only its favourites pass. */
+export const skipOf = (id) => strategyOf(id)?.skip ?? SKIP_SHARE;
+export const isChoosy = (id) => strategyOf(id)?.choosy === true;
 
 /** Practice happened in today's market with every source connected, so it teaches more than an old replay. */
 const PRACTICE_WEIGHT = 3;
@@ -45,10 +49,12 @@ const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);
  * @param ctx.fundingAt what futures buyers were paying at a time, as the live app sees it
  * @param ctx.ended     trading in this coin stopped, so whoever still held it sold at the last price
  * @param ctx.inputs    false leaves out what the model sees, when only results matter
+ * @param ctx.watchedAt would the app have been watching this coin at bar `i`?
  * @param ctx.from      buys only from this time on, and `ctx.until` up to that one
  */
-export function replay(id, params, c, { btc, btcIndex, moodAt = () => 0, cost = costOf("cex"), costAt = () => cost, fundingAt = () => 0, allowed = () => true, ended = false, inputs = true, from = -Infinity, until = Infinity } = {}) {
+export function replay(id, params, c, { btc, btcIndex, moodAt = () => 0, cost = costOf("cex"), costAt = () => cost, fundingAt = () => 0, allowed = () => true, ended = false, inputs = true, watchedAt = null, from = -Infinity, until = Infinity } = {}) {
   const out = [];
+  const rest = strategyOf(id)?.rest ?? 0;
   for (let i = WARMUP; i < c.n - 1; i++) {
     if (c.t[i] < from) continue;
     if (c.t[i] > until) break;
@@ -75,20 +81,40 @@ export function replay(id, params, c, { btc, btcIndex, moodAt = () => 0, cost = 
       t: c.t[i],
       end: c.t[k] + BAR_MS,
       ret: exit / entry - 1 - costAt(i),
+      ...(watchedAt?.(i) ? { watched: true } : {}),
       ...(inputs ? { x: featuresAt(c, i, btc ?? c, j, { mood: moodAt(c.t[i]), funding: fundingAt(c.t[i]) }) } : {}),
     });
-    i = k; // one position per coin at a time
+    i = k + rest; // one position per coin at a time
   }
   return out;
 }
 
-export const thresholdOf = (model, rows) => {
+export const thresholdOf = (model, rows, skip = SKIP_SHARE) => {
   const p = rows.map((r) => predictProbability(model, r.x)).sort((a, b) => a - b);
-  return p[Math.floor(p.length * SKIP_SHARE)];
+  return p[Math.floor(p.length * skip)];
 };
 /** Hundreds of thousands of trades settle in far fewer passes than a few thousand do. */
 const passes = (n) => Math.max(8, Math.min(EPOCHS, Math.ceil(3e6 / n)));
 export const train = (rows, names = FEATURES) => fit(rows.map((r) => r.x), rows.map((r) => (r.ret > 0 ? 1 : 0)), { epochs: passes(rows.length), l2: 0.02, featureNames: names });
+
+/**
+ * The honest test of a choosy strategy. It buys so rarely that one stretch of
+ * history can look good by luck, so it is tested on five in a row, each time
+ * with a model that learned only from what came before.
+ */
+export function walkForward(rows, skip, folds = 5) {
+  const [a, b] = [rows[0].t, rows.at(-1).t];
+  const at = (k) => a + (b - a) * (0.5 + (0.5 * k) / folds);
+  const kept = [];
+  for (let k = 0; k < folds; k++) {
+    const past = rows.filter((r) => r.end <= at(k));
+    if (past.length < MIN_TRAIN_TRADES) continue;
+    const model = train(past);
+    const gate = thresholdOf(model, past, skip);
+    kept.push(...rows.filter((r) => r.t >= at(k) && (k === folds - 1 || r.t < at(k + 1)) && predictProbability(model, r.x) >= gate));
+  }
+  return kept;
+}
 
 /**
  * @param market   `{ SYMBOL: bars }`, including BTC
@@ -98,6 +124,7 @@ export const train = (rows, names = FEATURES) => fit(rows.map((r) => r.x), rows.
 export function build(id, market, { moodAt, practice = [], replays = [] } = {}) {
   const s = STRATEGIES[id];
   if (s.practiceOnly) return buildFromPractice(s, practice, replays);
+  const [skip, choosy] = [skipOf(id), isChoosy(id)];
   const btc = series(market.BTC);
   const btcIndex = new Map(btc.t.map((t, i) => [t, i]));
   const coins = Object.values(market).filter((b) => b.length > WARMUP + 50).map(series);
@@ -120,12 +147,14 @@ export function build(id, market, { moodAt, practice = [], replays = [] } = {}) 
   if (!best) return null;
 
   const middle = best.trades.filter((r) => r.t >= cutA && r.end <= cutB);
-  const late = best.trades.filter((r) => r.t >= cutB);
+  const testFrom = choosy ? cutA : cutB;
+  const late = best.trades.filter((r) => r.t >= testFrom);
   const first = train(best.early);
-  const gate = thresholdOf(first, best.early);
+  const gate = thresholdOf(first, best.early, skip);
   const kept = middle.filter((r) => predictProbability(first, r.x) >= gate);
   const helps = kept.length >= 15 && mean(kept.map((r) => r.ret)) > mean(middle.map((r) => r.ret));
-  const lateKept = helps ? late.filter((r) => predictProbability(first, r.x) >= gate) : late;
+  const filters = helps || choosy;
+  const lateKept = choosy ? walkForward(best.trades, skip) : filters ? late.filter((r) => predictProbability(first, r.x) >= gate) : late;
 
   // The version put to work learns from everything, practice included. The
   // numbers below still come from the held-back trades it was judged on.
@@ -134,10 +163,10 @@ export function build(id, market, { moodAt, practice = [], replays = [] } = {}) 
   return {
     params: best.params,
     model,
-    threshold: helps ? thresholdOf(model, all) : 0,
+    threshold: filters ? thresholdOf(model, all, skip) : 0,
     backtest: {
       from: new Date(from).toISOString(),
-      held_out_from: new Date(cutB).toISOString(),
+      held_out_from: new Date(testFrom).toISOString(),
       coins: coins.length,
       variants_tried: s.variants.length,
       model_helps: helps,
@@ -157,12 +186,14 @@ function buildFromPractice(s, practice, replays) {
   const rows = [...practice, ...replays].sort((a, b) => a.t - b.t);
   const base = { params: s.params, model: null, threshold: 0, backtest: { trained_on: { history: replays.length, practice: practice.length }, returns: [] } };
   if (rows.length < MIN_TRAIN_TRADES) return base;
+  // With no rule to fall back on, a model taught by a few days of one market would buy on noise.
+  if (s.choosy && (rows.length < CHOOSY_MIN.trades || rows.at(-1).t - rows[0].t < CHOOSY_MIN.days * 86_400_000)) return base;
   const cut = Math.floor(rows.length * 0.7);
   const [early, late] = [rows.slice(0, cut), rows.slice(cut)];
   const first = train(early, s.features);
-  const gate = thresholdOf(first, early);
+  const gate = thresholdOf(first, early, s.skip);
   const kept = late.filter((r) => predictProbability(first, r.x) >= gate);
   const helps = kept.length >= 8 && mean(kept.map((r) => r.ret)) > mean(late.map((r) => r.ret));
   const model = train(rows, s.features);
-  return { ...base, model, threshold: helps ? thresholdOf(model, rows) : 0, backtest: { ...base.backtest, model_helps: helps } };
+  return { ...base, model, threshold: helps || s.choosy ? thresholdOf(model, rows, s.skip) : 0, backtest: { ...base.backtest, model_helps: helps } };
 }

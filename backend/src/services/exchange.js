@@ -55,6 +55,25 @@ async function withMarkets(ex, key) {
   marketsCache.set(key, { at: Date.now(), markets: ex.markets, currencies: ex.currencies });
 }
 
+/** The largest amount up to `amount` that every one of these exchanges accepts as it is. */
+export async function commonAmount(raw, amount, exchangeIds, clients) {
+  const testnet = config.network === "testnet";
+  const symbol = tradingPair(raw);
+  const exs = clients ?? (await Promise.all(exchangeIds.map(async (id) => {
+    const ex = await getExchange(id, { testnet });
+    await withMarkets(ex, `${id}:${testnet}`);
+    return ex;
+  })));
+  let out = amount;
+  // Cutting to one exchange's steps can break another's, so go round until nothing changes.
+  for (let i = 0; i < 6; i++) {
+    const before = out;
+    for (const ex of exs) out = Number(ex.amountToPrecision(symbol, out));
+    if (out === before) return out;
+  }
+  return 0;
+}
+
 /** Load the venue client ahead of the first order, so that order is not slow. */
 export async function warmExchange(exchangeId = config.exchangeId) {
   const testnet = config.network === "testnet";
@@ -229,6 +248,7 @@ export async function placeOrder(deviceId, exchangeId, order, opts = {}) {
   if (side !== "buy" && side !== "sell") {
     return { ok: false, status: "refused", reason: "side must be buy or sell" };
   }
+  const slippage = opts.maxSlippage ?? MAX_SLIPPAGE;
   let amount = Number(order.amount);
   if (!Number.isFinite(amount) || amount <= 0) {
     return { ok: false, status: "refused", reason: "amount must be a positive number" };
@@ -253,7 +273,7 @@ export async function placeOrder(deviceId, exchangeId, order, opts = {}) {
     amount = Number(ex.amountToPrecision(symbol, amount));
     const price =
       type === "limit"
-        ? Number(ex.priceToPrecision(symbol, quoted * (side === "buy" ? 1 + MAX_SLIPPAGE : 1 - MAX_SLIPPAGE)))
+        ? Number(ex.priceToPrecision(symbol, quoted * (side === "buy" ? 1 + slippage : 1 - slippage)))
         : undefined;
     if (!(amount > 0)) return { ok: false, status: "refused", reason: "order is smaller than this exchange's step size" };
     const minCost = market?.limits?.cost?.min;

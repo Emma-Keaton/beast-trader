@@ -7,6 +7,8 @@ import { Help } from "../../components/Guide";
 import { useToast } from "../../components/Toast";
 import { Card, ConfirmModal, SkeletonRows } from "../../components/ui";
 
+const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
 type Readiness = Awaited<ReturnType<typeof api.liveReadiness>>;
 
 function Checks({ readiness }: { readiness: Readiness }) {
@@ -128,8 +130,8 @@ export default function Rules() {
             <div className="flex justify-between text-xs text-slate-500 dark:text-slate-400"><span>Careful</span><span>Balanced</span><span>Bold</span></div>
             <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
               {[
-                ["Most in one trade", `$${risk.profile.maxOrderUsd.toFixed(0)}`],
-                ["Stops for the day after losing", `$${risk.profile.maxDailyLossUsd.toFixed(0)}`],
+                ["Most in one trade", money(risk.profile.maxOrderUsd)],
+                ["Stops for the day after losing", money(risk.profile.maxDailyLossUsd)],
                 ["Trades open at once", String(risk.profile.maxOpenPositions)],
                 ["Only acts when this sure", `${Math.round(risk.profile.minConfidence * 100)}%`],
               ].map(([k, v]) => <div key={k}><dt className="text-xs text-slate-500 dark:text-slate-400">{k}</dt><dd className="tnum font-semibold">{v}</dd></div>)}

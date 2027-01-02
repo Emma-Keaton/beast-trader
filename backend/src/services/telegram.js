@@ -16,7 +16,7 @@ import { BLOCKED, isAdmin, isBlocked, record } from "./access.js";
 import { executeSignal, ingest, prefsOf, savePrefs } from "./signals/pipeline.js";
 import { resolveSource } from "./signals/sources.js";
 
-const usd = (n) => `$${Number(n ?? 0).toLocaleString("en-US", { maximumFractionDigits: Number(n) < 1 ? 6 : 2 })}`;
+const usd = (n) => `$${Number(n ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: Math.abs(Number(n)) < 1 ? 6 : 2 })}`;
 const compact = (n) => `$${Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(n)}`;
 
 /** Describe an interpreted signal, with a button when there is something to decide. */

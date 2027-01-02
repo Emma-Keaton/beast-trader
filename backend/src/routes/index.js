@@ -30,7 +30,8 @@ import {
 import { marketSnapshot, crossCheck } from "../services/snapshot.js";
 import { clientHealth } from "../core/http.js";
 import { research } from "../services/research.js";
-import { executeOrder, planOrder, liveTradingEnabled, settleOrder } from "../services/executor.js";
+import { executeOrder, planOrder, liveArbitrageEnabled, liveTradingEnabled, settleOrder } from "../services/executor.js";
+import { resumeArbitrage } from "../services/livearb.js";
 import { manualRefresh, runOnce } from "../services/poller.js";
 import { modelInfo } from "../ml/registry.js";
 import { paperStats } from "../ml/paper.js";
@@ -38,7 +39,7 @@ import { board, loadBoard } from "../ml/scoreboard.js";
 import { runAutoExecutor, status as autoexecStatus, readiness as liveReadinessFor } from "../services/autoexec.js";
 import { improvementReport, learningProgress } from "../services/improve.js";
 import { rateLimit } from "../core/ratelimit.js";
-import { priceNow, report as labReport, strategiesOffForAll } from "../services/lab.js";
+import { priceNow, report as labReport, strategiesOffForAll, watching } from "../services/lab.js";
 import { closeOnExchange, heldOnExchange } from "../services/exchangePositions.js";
 import { closePosition } from "../services/onchain/trade.js";
 import { syncSafety } from "../services/safety.js";
@@ -90,6 +91,7 @@ publicRouter.get("/health", async (_req, res) => {
     // than something you have to go read config.js to find out.
     network: config.network,
     live_enabled: liveTradingEnabled(),
+    live_arbitrage_enabled: liveArbitrageEnabled(),
     // The honest word: "supabase" only once it has actually answered.
     storage: supabase.connected ? "supabase" : "local",
     // True if credentials are set, regardless of whether they work.
@@ -195,6 +197,11 @@ publicRouter.get("/markets/performers", market(async (req, res) => {
 /** Coins up to two weeks old, on every chain, that passed the safety check. */
 publicRouter.get("/markets/new", market(async (_req, res) => {
   res.json(await newCoins());
+}));
+
+/** How many coins the AI is looking at, and which come closest to a purchase. */
+publicRouter.get("/markets/watching", market(async (_req, res) => {
+  res.json(await watching());
 }));
 
 publicRouter.get("/markets/search", market(async (req, res) => {
@@ -452,7 +459,8 @@ deviceRouter.post("/autoexec/run", rateLimit({ max: 5, key: (req) => req.deviceI
 deviceRouter.get("/strategies", ah(async (req, res) => {
   const [lab, practice, settings, paused] = await Promise.all([labReport(), practiceRecord(req.deviceId), getSettings(req.deviceId), strategiesOffForAll()]);
   const off = Array.isArray(settings?.strategies_off) ? settings.strategies_off : [];
-  res.json({ ...lab, strategies: lab.strategies.map((s) => ({ ...s, on: !off.includes(s.id), paused: paused.includes(s.id) })), practice, autopilot: settings?.autopilot !== false, only_my_coins: settings?.only_my_coins === true });
+  res.json({ ...lab, strategies: lab.strategies.map((s) => ({ ...s, on: !off.includes(s.id), paused: paused.includes(s.id) })), practice, autopilot: settings?.autopilot !== false, only_my_coins: settings?.only_my_coins === true,
+    real_arbitrage: { open: liveArbitrageEnabled(), on: settings?.real_arbitrage === true, live: settings?.trading_mode === "live" && settings?.trade_authority === "auto", stopped: settings?.real_arbitrage_stopped ?? null } });
 }));
 
 /** Turn one strategy on or off for this user. */
@@ -581,6 +589,10 @@ deviceRouter.put("/settings", ah(async (req, res) => {
   const problem = settingsProblem(incoming);
   if (problem) return res.status(400).json({ error: problem });
   const current = (await getSettings(req.deviceId)) || {};
+  if (incoming.real_arbitrage === true) {
+    if (!liveArbitrageEnabled()) return res.status(409).json({ error: "Arbitrage with real money is not open in this app yet. It uses practice money." });
+    await resumeArbitrage(req.deviceId);
+  }
   // `trading_mode` is deliberately NOT in this whitelist. It used to be, which
   // meant `PUT /settings {trading_mode: "live"}` wrote the mode straight to
   // storage and skipped `liveReadiness()` entirely — the one-way, hard-to-undo
@@ -623,6 +635,7 @@ deviceRouter.put("/settings", ah(async (req, res) => {
   const saved = await editSettings(req.deviceId, (now) => {
     const next = { ...now };
     for (const k of Object.keys(SETTING_RULES)) if (incoming[k] !== undefined) next[k] = incoming[k];
+    if (incoming.real_arbitrage === true) delete next.real_arbitrage_stopped;
     if (incoming.max_order_usd !== undefined) {
       // Their own ceiling. The risk slider can go below it but never above.
       next.own_max_order_usd = incoming.max_order_usd;
@@ -801,6 +814,7 @@ const between = (lo, hi) => [(v) => typeof v === "number" && v >= lo && v <= hi,
 const SETTING_RULES = {
   autopilot: [(v) => typeof v === "boolean", "must be true or false"],
   only_my_coins: [(v) => typeof v === "boolean", "must be true or false"],
+  real_arbitrage: [(v) => typeof v === "boolean", "must be true or false"],
   poll_interval_ms: between(10_000, 86_400_000),
   max_order_usd: between(1, config.maxOrderUsd),
   auto_trade_min_confidence: between(0, 1),

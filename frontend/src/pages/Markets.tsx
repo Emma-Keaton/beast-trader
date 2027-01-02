@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Compass, Search, TrendingUp, X } from "lucide-react";
 import { api, type Performers, type Period, type Token, type WatchlistItem } from "../lib/api";
 import { TokenCard } from "../components/TokenCard";
+import { WatchingNow } from "../components/Watching";
 import { NewCoins } from "../components/NewCoins";
 import { PageHead } from "../components/Section";
 import { Empty, SkeletonRows, cx } from "../components/ui";
@@ -132,6 +133,7 @@ export default function Markets() {
           </>
         ) : (
           <>
+            <WatchingNow />
             <section className="mb-8">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-display text-lg font-bold">Top performers</h2>

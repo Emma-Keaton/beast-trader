@@ -2,7 +2,7 @@
 import { getSettings } from "../store.js";
 import { esc, openApp, sendMessage } from "../core/telegramApi.js";
 
-const usd = (n) => `$${Number(n ?? 0).toLocaleString("en-US", { maximumFractionDigits: Math.abs(Number(n)) < 1 ? 6 : 2 })}`;
+const usd = (n) => `$${Number(n ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: Math.abs(Number(n)) < 1 ? 6 : 2 })}`;
 export const signedUsd = (n) => `${Number(n) < 0 ? "-" : "+"}${usd(Math.abs(Number(n)))}`;
 const modeName = (o) => (o.mode === "live" ? "LIVE" : "Practice");
 
@@ -41,6 +41,9 @@ export async function alertSettled(deviceId, o) {
 
 /** An automatic sale that did not go through needs the user's attention. */
 export async function alertTrouble(deviceId, o) {
+  if (o.venue === "arb") {
+    return alert(deviceId, `⚠️ <b>Real-money arbitrage has stopped</b>\n${esc(o.symbol)}: ${esc(o.note)}.\nNothing more is traded this way until you have checked and switched it on again.`, openApp("Open strategies", "/ai"));
+  }
   await alert(deviceId, `⚠️ <b>${esc(o.symbol)} was not sold</b>\n${esc(o.note)}\nThe app keeps trying every minute.`, openApp("See the trade", "/trades/open"));
 }
 

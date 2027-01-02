@@ -15,7 +15,8 @@ import { notifyMovements, notifySignal, sendDailySummaries, setupBot } from "./t
 import { syncSafety } from "./safety.js";
 import { warmExchange } from "./exchange.js";
 import { loadBoard, saveBoard } from "../ml/scoreboard.js";
-import { liveTradingEnabled } from "./executor.js";
+import { liveArbitrageEnabled, liveTradingEnabled } from "./executor.js";
+import { tradeGaps } from "./livearb.js";
 import { managePositions } from "./onchain/trade.js";
 import { manageExchangePositions } from "./exchangePositions.js";
 import { closePractice } from "./practice.js";
@@ -96,8 +97,13 @@ export const JOBS = {
   arbitrage: async () => {
     await syncSafety();
     const { opened, ended, view, problems } = await runArbitrage();
-    const copies = opened.length ? await eachDevice((d) => copyArbitrage(d, opened), { width: 6, devices: activeDevices, budgetMs: 40_000 }) : { devices: 0 };
-    return { opened: opened.length, ended, coins: view.gaps.coins, exchanges: view.gaps.exchanges, problems, ...copies };
+    const each = (fn) => eachDevice(fn, { width: 6, devices: activeDevices, budgetMs: 40_000 });
+    // Real orders race the market, so they don't wait for the practice copies.
+    let real = 0;
+    const [copies] = opened.length
+      ? await Promise.all([each((d) => copyArbitrage(d, opened)), liveArbitrageEnabled() ? each(async (d) => { real += await tradeGaps(d, opened); }) : null])
+      : [{ devices: 0 }];
+    return { real, opened: opened.length, ended, coins: view.gaps.coins, exchanges: view.gaps.exchanges, problems, ...copies };
   },
   /** Rebuilds strategies from history and finished trades. */
   improve: async () => {

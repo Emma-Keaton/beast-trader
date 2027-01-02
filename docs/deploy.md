@@ -180,7 +180,7 @@ and only for a user whose own practice trades made a profit.
 | flow | 1 min | large trades on Binance, OKX, Coinbase and Gate.io, futures bets, volume bursts, whale transfers |
 | poll | 2 min | what the AI thinks of each coin people follow |
 | positions | 1 min | sells at the stop loss, target or time limit: practice, trading wallet and exchange |
-| arbitrage | 2 min | compares exchanges and futures fees, practice money only |
+| arbitrage | 2 min | compares exchanges and futures fees. Real money only with `LIVE_ARBITRAGE_ENABLED` |
 | dex | 10 min | trending pools on seven chains |
 | autoexec | 10 min | looks for strategy trades, then copies them to each user |
 | improve | 6 h | learns from finished trades, updates how much each source counts, tries out new versions |
@@ -202,6 +202,8 @@ How the AI learns from all this is in [how-it-works.md](how-it-works.md).
 - [ ] The first order limit under **Account > Trading rules** is an amount you can lose.
 - [ ] `/kill on` and `/kill off` in the bot, or the same buttons under Account, Admin, stop and resume trading.
 - [ ] Only then set `LIVE_TRADING_ENABLED=true` on the backend and redeploy.
+- [ ] Arbitrage with real money has its own switch, `LIVE_ARBITRAGE_ENABLED=true`. Leave it out until
+      "Price gaps between exchanges" is Proven and you have tried it yourself with a small amount.
 
 Any key that was ever pasted in a chat, a screenshot or a commit must be replaced first.
 

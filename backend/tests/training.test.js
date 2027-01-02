@@ -108,7 +108,8 @@ test("the wide builder trains early, measures late, and ignores coins nobody tra
   assert.ok(!surge.trades.some((r) => r.symbol === "DUST"));
   assert.ok(surge.trades.some((r) => r.symbol === "OLD"), "a coin that stopped trading still teaches");
   const { every_coin: all, held_out: own, held_out_from: from } = surge.backtest;
-  assert.ok(all.trades > own.trades && all.days <= all.trades);
+  assert.ok(all.trades >= own.trades && all.days <= all.trades);
+  assert.ok(own.trades <= surge.trades.filter((r) => r.watched && r.t >= Date.parse(from)).length, "only coins the app would watch");
   assert.equal(surge.backtest.every_coin_unfiltered.trades, surge.trades.filter((r) => r.t >= Date.parse(from)).length);
   // Changing only the last quarter must not change what was chosen.
   const altered = market();

@@ -6,7 +6,8 @@
  *   arb_carry  buy a coin and bet the same amount on its fall with futures. Price
  *              moves cancel out, and what remains is the fee futures buyers pay
  *
- * Practice money only. Nothing here can send an order. Results are worked out
+ * Practice money only. Nothing here can send an order; `livearb.js` does that,
+ * for price gaps only, and only once the owner opens it. Results are worked out
  * from the real order books and after every fee, or they would mean nothing.
  *
  * A trade is followed as one number, its value per dollar tied up, starting at
@@ -109,6 +110,7 @@ const VENUES = {
   },
 };
 export const okxTickers = (rows, ending) => rows.filter((t) => t.instId.endsWith(ending)).map((t) => ({ symbol: t.instId.slice(0, -ending.length), bid: +t.bidPx, ask: +t.askPx, volume: +t.volCcy24h * (ending === "-USDT" ? 1 : +t.last) }));
+export const orderBook = (venue, symbol) => VENUES[venue].book(symbol);
 export const venueName = (id) => VENUES[id]?.name ?? id;
 
 /* ── price gaps ───────────────────────────────────────────────────────────── */
@@ -179,6 +181,7 @@ async function gaps(state, markets, { now, bookOf, movable }) {
       strategy: "arb_gap", symbol: g.symbol, key: `${g.key}:${now}`, due: now,
       // The money waits on both exchanges, as dollars on one and the coin on the other. So half of it earns.
       value: 1 + net / 2,
+      route: { buy: g.buy, sell: g.sell },
       line: `Bought on ${venueName(g.buy)} at $${paid.toPrecision(6)} and sold on ${venueName(g.sell)} at $${got.toPrecision(6)}, ${(net * 100).toFixed(2)}% apart after fees.`,
     });
     (state.done ??= {})[g.symbol] = now;
@@ -312,7 +315,7 @@ export async function runArbitrage({ now = Date.now(), read = readMarkets, bookO
     const v = await versionOf(t.strategy);
     const [row] = await insertNew("lab_trades", [{
       strategy: t.strategy, version_id: v.id, symbol: t.symbol, chain: "cex", token_mint: t.key, venue: "arb", entry_price: 1, stop_loss: null, take_profit: null,
-      probability: null, features: null, evidence: { lines: [t.line] }, skipped_reason: null, status: "open",
+      probability: null, features: null, evidence: { lines: [t.line], ...(t.route ? { route: t.route } : {}) }, skipped_reason: null, status: "open",
       bar_at: new Date(now).toISOString(), opened_at: new Date(now).toISOString(), due_at: new Date(t.due).toISOString(),
     }], ["version_id", "symbol", "chain", "bar_at"]);
     if (row) opened.push(row);

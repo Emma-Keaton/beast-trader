@@ -41,17 +41,16 @@ export function fmtMoney(usd: number | null | undefined, currency: Currency, rat
   const v = usd * rate;
   const sym = currencySymbol(currency);
   if (currency === "JPY") return `${sym}${Math.round(v).toLocaleString()}`;
-  if (v >= 1000) return `${sym}${v.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
   if (v >= 1) return `${sym}${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   if (v >= 0.01) return `${sym}${v.toFixed(4)}`;
   return `${sym}${v.toPrecision(3)}`;
 }
 
-/** An amount of money, such as a result or the size of a trade. Unlike a price, it never needs more than two decimals. */
+/** An amount of money, such as a result or the size of a trade. Always two decimals, however large. The yen has none. */
 export function fmtAmount(usd: number | null | undefined, currency: Currency, rate: number): string {
   if (usd == null || Number.isNaN(usd) || !Number.isFinite(rate) || rate <= 0) return "—";
   const v = usd * rate;
-  const digits = currency === "JPY" || v >= 1000 ? 0 : 2;
+  const digits = currency === "JPY" ? 0 : 2;
   return `${currencySymbol(currency)}${v.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 }
 

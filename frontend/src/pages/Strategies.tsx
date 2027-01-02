@@ -6,7 +6,7 @@ import { strategyName } from "../lib/features";
 import { PracticeProgress } from "../components/Practice";
 import { PageHead, Switch, Tabs } from "../components/Section";
 import { useToast } from "../components/Toast";
-import { Card, SkeletonRows, cx } from "../components/ui";
+import { Card, ConfirmModal, SkeletonRows, cx } from "../components/ui";
 
 export function AiLayout() {
   return (
@@ -48,6 +48,33 @@ function ArbitrageNow({ id, a }: { id: string; a: StrategyReport["arbitrage"] })
     ? `Comparing ${a.gaps.coins} coins on ${a.gaps.exchanges.join(", ")}. ${!gap ? "" : gap.net > 0 ? `Widest gap now: ${gap.symbol}, ${pct(gap.net)} after fees.` : `No gap is wide enough now. The closest is ${gap.symbol}, ${pct(gap.net)} after fees.`}`
     : fee ? `Highest fee now: ${fee.symbol}, ${(fee.yearly * 100).toFixed(0)}% a year before costs.` : "No coin pays enough right now to cover the costs.";
   return <p className="mt-3 rounded-control bg-slate-500/10 px-3 py-2 text-sm">{text}</p>;
+}
+
+/** Arbitrage with real money. Closed for everyone until the owner opens it on the server. */
+function RealArbitrage({ r, busy, onChange }: { r: StrategyReport["real_arbitrage"]; busy: boolean; onChange: (on: boolean) => Promise<void> }) {
+  const [asking, setAsking] = useState(false);
+  const note = "text-xs text-slate-500 dark:text-slate-400";
+  if (!r?.open) return <p className={note}>Uses practice money. Arbitrage with real money is built, but not open in this app yet.</p>;
+  return (
+    <div className="border-t border-slate-200 pt-2 dark:border-slate-800">
+      <Switch title="Use real money for this" checked={r.on} disabled={busy || (!r.on && !r.live)} onChange={(on) => (on ? setAsking(true) : void onChange(false))}
+        hint={r.on ? "On. It trades real gaps once this strategy is proven." : r.live ? "Off. It uses practice money." : "Needs real money and Trade by itself, under Trading rules."} />
+      {r.stopped && !r.on && <p role="alert" className="mt-2 rounded-control bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">It stopped itself: {r.stopped.reason}. Check your exchanges before you switch it on again.</p>}
+      <ConfirmModal open={asking} title="Use real money for arbitrage?" destructive busy={busy} confirmLabel="Yes, use real money" cancelLabel="Not now" onCancel={() => setAsking(false)}
+        onConfirm={() => void onChange(true).then(() => setAsking(false))}
+        body={
+          <>
+            <p>Beast will buy a coin on one exchange and sell the same amount on another at the same moment. For this it needs:</p>
+            <ul className="list-disc space-y-1 pl-5">
+              <li>two connected exchanges</li>
+              <li>USDT on the one that buys</li>
+              <li>the coin itself on the one that sells. <strong>Beast sells coins you already hold there</strong> and buys the same amount on the other</li>
+            </ul>
+            <p>If only one side goes through, Beast trades the difference back, which can cost money. If that fails, it stops and tells you.</p>
+          </>
+        } />
+    </div>
+  );
 }
 
 export default function Strategies() {
@@ -110,9 +137,10 @@ export default function Strategies() {
                     {s.level !== "preparing" && (
                       <dl className="mt-3 space-y-1">
                         <ResultLine label="Practice, all users" r={s.practice} />
-                        {s.practice_only ? <p className="text-xs text-slate-500 dark:text-slate-400">{s.arbitrage ? "Arbitrage uses practice money only. It can't place real orders yet." : "New coins have no price history to test on, so this one needs more practice than the others."}</p> : <ResultLine label="On past prices" r={s.held_out} />}
+                        {s.practice_only ? <p className="text-xs text-slate-500 dark:text-slate-400">{s.id === "arb_carry" ? "This one uses practice money only. It can't place real orders." : s.arbitrage ? "Arbitrage can't be tested on past prices, so it needs more practice than the others." : s.collecting ? "It is still collecting examples from every chain. It starts buying once it has enough, which takes a few weeks." : "New coins have no price history to test on, so this one needs more practice than the others."}</p> : <ResultLine label="On past prices" r={s.held_out} />}
                       </dl>
                     )}
+                    {s.id === "arb_gap" && <div className="mt-2"><RealArbitrage r={report.real_arbitrage} busy={busy === "real"} onChange={(on) => change("real", () => api.saveSettings({ real_arbitrage: on }), (r) => ({ ...r, real_arbitrage: r.real_arbitrage && { ...r.real_arbitrage, on, stopped: null } }))} /></div>}
                     {s.missing.length > 0 && (
                       <details className="mt-2 text-sm">
                         <summary className="flex min-h-10 cursor-pointer items-center font-semibold text-slate-600 dark:text-slate-300">What it still has to show</summary>

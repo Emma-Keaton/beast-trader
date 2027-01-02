@@ -141,7 +141,7 @@ export const INVENT = { first: 160, rounds: 4, each: 80, finalists: 10, sure: 0.
  * @param coins  `[{ c, ctx }]`: each coin's series and what `replay` needs
  * @param cuts   `{ cutA, cutB }`, the ends of the first half and the third quarter
  * @param known  ids already in the app, so the same rule is not written twice
- * @param ideas  rules from a language model, tested exactly like the rest
+ * @param ideas  rules from `library.js` and a language model, tested exactly like the rest
  * @param budgetMs stops writing when the time is up; what was tried is still judged
  * @returns `{ tried, checked, made: [{ id, rule, name, plain, record }] }`
  */

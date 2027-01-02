@@ -12,8 +12,8 @@
  */
 import { STRATEGIES, levels } from "../lab/strategies.js";
 import { costOf } from "../lab/record.js";
-import { findRows } from "../../store.js";
-import { onchainInputs, onchainProblem } from "../../services/lab.js";
+import { everyRow, findRows } from "../../store.js";
+import { onchainInputs, onchainProblem, scoutProblem } from "../../services/lab.js";
 
 const HOUR = 3_600_000;
 const NETWORK = { ethereum: "eth", polygon: "polygon_pos", avalanche: "avax" };
@@ -40,9 +40,10 @@ export async function entries({ since = "1970-01-01T00:00:00Z", now = Date.now()
 }
 
 /** Buy at `price` at time `t`; `bars` are hourly `[seconds, o, h, l, c]`, oldest first. Null when they do not cover it. */
-export function follow(price, t, bars) {
-  const { stop, target } = levels("onchain", PARAMS, price);
-  const mine = bars.filter((b) => b[0] * 1000 >= t && b[0] * 1000 < t + HOLD_MS);
+export function follow(price, t, bars, params = PARAMS) {
+  const { stop, target } = levels("onchain", params, price);
+  const hold = params.maxBars * 4 * HOUR;
+  const mine = bars.filter((b) => b[0] * 1000 >= t && b[0] * 1000 < t + hold);
   if (!mine.length || mine[0][0] * 1000 - t > 6 * HOUR) return null;
   // The two sources must be talking about the same thing.
   if (Math.abs(Math.log(mine[0][1] / price)) > Math.log(2)) return null;
@@ -50,7 +51,68 @@ export function follow(price, t, bars) {
     if (l <= stop) return { ret: Math.min(stop, o) / price - 1 - costOf("dex"), end: s * 1000 + HOUR };
     if (h >= target) return { ret: Math.max(target, o) / price - 1 - costOf("dex"), end: s * 1000 + HOUR };
   }
-  return { ret: mine.at(-1)[4] / price - 1 - costOf("dex"), end: t + HOLD_MS };
+  return { ret: mine.at(-1)[4] / price - 1 - costOf("dex"), end: t + hold };
+}
+
+/* ── every reading, for the strategy that scores all coins ────────────────── */
+
+const SCOUT = STRATEGIES.scout.params;
+const SCOUT_MS = SCOUT.maxBars * 4 * HOUR;
+/** Readings come every ten minutes. After this long without one, nobody was watching. */
+const BLIND_MS = 2 * HOUR;
+const COLUMNS = "symbol,chain,address,pair_address,ts,price_usd,liquidity_usd,volume_usd,price_change_1h,price_change_24h,buys_1h,sells_1h";
+
+/**
+ * What happened after one reading, told by the readings that followed.
+ * Returns null when they stop too early to know.
+ */
+export function followReadings(price, t, later) {
+  const { stop, target } = levels("scout", SCOUT, price);
+  let last = { at: t, price };
+  for (const r of later) {
+    const at = Date.parse(r.ts);
+    if (at <= t) continue;
+    if (at - last.at > BLIND_MS) return null;
+    if (at > t + SCOUT_MS) break;
+    last = { at, price: Number(r.price_usd) };
+    if (last.price <= stop || last.price >= target) return { ret: last.price / price - 1 - costOf("dex"), end: at };
+  }
+  return t + SCOUT_MS - last.at > BLIND_MS ? null : { ret: last.price / price - 1 - costOf("dex"), end: t + SCOUT_MS };
+}
+
+/**
+ * Teaches from all market movements: each coin on each chain is followed from
+ * one reading to its end, then from the next, whatever it did. A coin that fell
+ * out of the lists is looked up at GeckoTerminal, because leaving those out
+ * would hide the losses.
+ */
+export async function replayReadings(known, { btc = () => 0, moodAt = () => 0, barsOf = (r) => poolHours(r, Date.parse(r.ts) + SCOUT_MS + HOUR, SCOUT_MS / HOUR + 2), now = Date.now(), max = 150, gapMs = 6500 } = {}) {
+  const ends = { ...known?.ends };
+  const since = known?.upTo ?? "1970-01-01T00:00:00Z";
+  const until = new Date(now - SCOUT_MS - 2 * HOUR).toISOString();
+  const rows = await everyRow("dex_snapshots", {}, { order: "ts.asc,id.asc", range: [["ts", "gte", since]], select: COLUMNS, max: 500_000 });
+  const out = { upTo: since, ends, replays: [...(known?.replays ?? [])], lost: known?.lost ?? 0 };
+  let asked = 0;
+  for (const [coin, seen] of Map.groupBy(rows.filter((r) => r.address && Number(r.price_usd) > 0), (r) => `${r.chain}:${r.address}`)) {
+    for (const [i, r] of seen.entries()) {
+      if (r.ts > until) break;
+      const t = Date.parse(r.ts);
+      if (ends[coin] > t || scoutProblem(asPair(r))) continue;
+      let end = followReadings(Number(r.price_usd), t, seen.slice(i + 1, i + 200));
+      if (!end && r.pair_address && asked < max) {
+        if (asked++) await new Promise((ok) => setTimeout(ok, gapMs));
+        end = follow(Number(r.price_usd), t, await barsOf(r).catch((err) => (console.warn("[scout]", err.message), [])), SCOUT);
+      }
+      ends[coin] = end?.end ?? t + SCOUT_MS;
+      if (end) out.replays.push({ coin, t, end: end.end, ret: Number(end.ret.toFixed(6)), x: onchainInputs(asPair(r), { btc: btc(t), mood: moodAt(t) }) });
+      else out.lost++;
+    }
+  }
+  // Everything up to here has been followed. Later readings are read again next time.
+  out.upTo = until > since ? until : since;
+  out.ends = Object.fromEntries(Object.entries(ends).filter(([, e]) => e > Date.parse(out.upTo)));
+  out.replays = out.replays.sort((a, b) => a.t - b.t).slice(-40_000);
+  return out;
 }
 
 const hourly = (r) => poolHours(r, Date.parse(r.ts) + HOLD_MS + HOUR, HOLD_MS / HOUR + 2);

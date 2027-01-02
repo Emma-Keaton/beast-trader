@@ -8,7 +8,7 @@ import { useToast } from "../../components/Toast";
 import { Card, ConfirmModal, Empty, SkeletonRows, cx } from "../../components/ui";
 
 const TABS = [{ to: "/admin", label: "Status" }, { to: "/admin/jobs", label: "Jobs" }, { to: "/admin/users", label: "Users" }, { to: "/admin/activity", label: "Activity" }];
-const usd = (n: number) => `$${Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+const usd = (n: number) => `$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const signed = (n: number) => fmtSigned(n, usd);
 const person = (id: string) => (id.startsWith("tg:") ? id.slice(3) : id.slice(0, 12));
 const hint = "text-xs text-slate-500 dark:text-slate-400";
@@ -156,6 +156,7 @@ function Status() {
           <Row label="Users">{o.users.total}{o.users.new_24h ? `, ${o.users.new_24h} new today` : ""}</Row>
           <Row label="Using real money">{o.users.live}</Row>
           <Row label={<>Real-money trading<span className={cx("block", hint)}>Set on the server, not here</span></>}><Tag tone={o.live_enabled ? "warn" : "plain"}>{o.live_enabled ? `Open, ${o.network}` : "Closed"}</Tag></Row>
+          <Row label="Real-money arbitrage"><Tag tone={o.live_arbitrage_enabled ? "warn" : "plain"}>{o.live_arbitrage_enabled ? "Open" : "Closed"}</Tag></Row>
           <Row label="Trading wallets">{o.wallets_enabled ? "Set up" : "Not set up yet"}</Row>
           <Row label="Database"><Tag tone={o.database.connected ? "good" : "bad"}>{o.database.connected ? "Connected" : "Not answering"}</Tag></Row>
         </Card>

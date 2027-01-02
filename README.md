@@ -34,7 +34,8 @@ cp .env.example backend/.env   # every setting is explained inside
 npm run dev                    # starts both
 ```
 
-Without Supabase settings, data is kept in a local file. Leave `LIVE_TRADING_ENABLED` unset.
+Without Supabase settings, data is kept in a local file. Leave `LIVE_TRADING_ENABLED`
+and `LIVE_ARBITRAGE_ENABLED` unset.
 
 ```
 npm test        # backend tests

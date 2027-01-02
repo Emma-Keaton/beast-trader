@@ -57,7 +57,9 @@
 | New highs | a price passes its recent high with more trading than usual |
 | Buy the dip | a healthy coin drops sharply |
 | Follow big money | unusually heavy buying pushes a coin up |
+| AI entry points | its model likes this moment better than 90% of all moments it learned from |
 | Rising on-chain coins | many people buy a newer coin at once, and it can be sold again |
+| On-chain entry points | the same, for every coin it reads on seven chains |
 | Price gaps between exchanges | a coin costs more on one exchange than on another, after fees |
 | Collect futures fees | futures buyers pay enough to hold the coin and the opposite bet |
 | Written by the AI | its own rule says so, see below |
@@ -65,9 +67,26 @@
 Every trade has a stop loss, a target and a time limit. Results include costs: 0.3% for a
 round trip on an exchange, 1.5% on-chain.
 
+### Entry points
+
+Two strategies have no pattern of their own. They score every coin they watch and buy only the
+favourites, three at most in one go. So they learn from all market movements, not only from the
+moments another rule picked out.
+
+- **On exchanges** (`spotter`): every four hours. It learns from every coin in the archive.
+- **On-chain** (`scout`): every ten minutes, from the readings the app stores. Each coin is followed
+  from a reading to its end, whatever it did, and a coin that vanished is looked up so its loss
+  counts. It buys nothing until it has 300 examples over 10 days.
+
+A strategy this choosy can look good on one stretch of history by luck. So it is tested on five
+stretches in a row, each time with a model that only knew what came before. On 40 coins it did
+about break-even after costs that way, so expect it to rest until it has learned more.
+
+Discover shows what it is watching, and which coins come closest to a purchase.
+
 ### Arbitrage
 
-`services/arbitrage.js` looks every two minutes, on practice money only. Real orders are refused.
+`services/arbitrage.js` looks every two minutes and trades practice money.
 
 - **Price gaps:** compares Binance, OKX, KuCoin and Bybit. A gap counts when it lasts until the
   next look, both order books hold $1,000, and at least 0.1% is left after 0.3% in costs. Gaps
@@ -78,6 +97,15 @@ round trip on an exchange, 1.5% on-chain.
 
 These trades are copied into practice accounts at once, and skipped for people who confirm each
 trade, because the prices would be gone. They don't count towards unlocking real money.
+
+**With real money** (`services/livearb.js`): built for price gaps, and closed until the owner sets
+`LIVE_ARBITRAGE_ENABLED=true` next to `LIVE_TRADING_ENABLED=true`. Each person then switches it on
+for themselves, and the strategy must be Proven. It needs USDT on the exchange that buys and the
+coin on the one that sells, because a transfer takes longer than a gap lasts. It sells coins the
+person already holds and buys the same amount back. Both orders go out together, at prices where
+even the worst fill covers the fees. If only one side fills, the difference is traded back at once.
+If that fails, or an exchange doesn't answer, it stops for that person and tells them. Futures
+fees stay on practice money: they need a futures account, which the app doesn't connect to.
 
 ### Strategies the AI writes
 
@@ -164,7 +192,8 @@ An imported model has to win the same trial.
   60 practice trades. On-chain coins have no complete archive: their history is made from the
   readings the app stores, and starts the day the app goes live.
 
-The app buys the 18 coins in `LAB_SYMBOLS` for everyone, plus the coins each user picked under
+For everyone, the app looks at the 18 coins in `LAB_SYMBOLS` and up to 30 more: the day's risers,
+the week's risers and the most traded, above $1 million a day. It adds the coins users picked under
 Discover (top performers over 24 hours or 7 days, or a search). A picked coin is bought only when a
 strategy sees a good moment, only for the people who picked it, and only if enough of it is traded.
 Users can also limit Beast to their own picks.

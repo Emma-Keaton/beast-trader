@@ -5,6 +5,7 @@ import { CONDITIONS, askForIdeas, describe, dice, invent, ruleId, validRule } fr
 import { judge } from "../src/ml/lab/record.js";
 import { BAR_MS, CHECK_IDS, WARMUP, isInvented, series, strategyOf } from "../src/ml/lab/strategies.js";
 import { buildWide, inventWide } from "../src/ml/lab/wide.js";
+import { LIBRARY } from "../src/ml/lab/library.js";
 import { MAX_INVENTED, adopt, followed, forget, learn, practiceOf, standings } from "../src/services/lab.js";
 import { findRows, insertRow, loadState, saveState, updateWhere } from "../src/store.js";
 
@@ -127,4 +128,9 @@ test("only a few run at once", async () => {
   assert.deepEqual([r.added.length, r.full], [MAX_INVENTED, rules.length - MAX_INVENTED]);
   for (const p of rules) await updateWhere("strategy_versions", { strategy: ruleId(p), status: "active" }, { status: "retired" });
   forget();
+});
+
+test("every idea in the library is one the app can test, and no two are the same", () => {
+  assert.ok(LIBRARY.every((r) => validRule(r) && r.from));
+  assert.equal(new Set(LIBRARY.map(ruleId)).size, LIBRARY.length);
 });

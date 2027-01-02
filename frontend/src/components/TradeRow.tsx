@@ -33,7 +33,7 @@ export function TradeRow({ order: o, action, now }: { order: Order; action?: Rea
       {result && (
         <p className={`tnum shrink-0 text-right font-mono text-sm font-semibold ${result.usd >= 0 ? "text-green-600 dark:text-bull" : "text-red-600 dark:text-bear"}`}>
           {fmtSigned(result.usd, amount)}
-          {result.pct != null && <span className="block text-xs font-normal">{(result.pct * 100).toFixed(1)}%</span>}
+          {result.pct != null && <span className="block text-xs font-normal">{(result.pct * 100).toFixed(arb ? 2 : 1)}%</span>}
         </p>
       )}
       {action}
