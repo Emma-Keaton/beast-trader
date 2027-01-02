@@ -40,6 +40,7 @@ revoke all on function beast_private.run_job(text) from public;
 select cron.schedule('beast-signals',  '* * * * *',           $$select beast_private.run_job('signals')$$);
 select cron.schedule('beast-flow',     '* * * * *',           $$select beast_private.run_job('flow')$$);
 select cron.schedule('beast-positions','* * * * *',           $$select beast_private.run_job('positions')$$);
+select cron.schedule('beast-arbitrage','1-59/2 * * * *',      $$select beast_private.run_job('arbitrage')$$);
 select cron.schedule('beast-poll',     '*/2 * * * *',         $$select beast_private.run_job('poll')$$);
 select cron.schedule('beast-dex',      '3-59/10 * * * *',     $$select beast_private.run_job('dex')$$);
 select cron.schedule('beast-autoexec', '7-59/10 * * * *',     $$select beast_private.run_job('autoexec')$$);

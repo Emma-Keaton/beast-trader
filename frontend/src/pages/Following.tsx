@@ -156,7 +156,7 @@ export default function Following() {
                 <Card className="p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="flex flex-wrap items-center gap-2"><span className="font-display text-lg font-bold">{it.symbol}</span>{log && <SignalChip signal={log.signal} />}<ChainBadge chain={it.chain} source={it.source} /></p>
+                      <p className="flex flex-wrap items-center gap-2"><span className="font-display text-lg font-bold">{it.symbol}</span>{log && <SignalChip signal={log.signal} />}<ChainBadge chain={it.chain} source={it.source} home={it.home_chain} /></p>
                       <p className="muted-caption truncate text-xs">{log ? `Checked ${new Date(log.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "First check in a couple of minutes"}</p>
                     </div>
                     <div className="shrink-0 text-right">

@@ -58,9 +58,45 @@
 | Buy the dip | a healthy coin drops sharply |
 | Follow big money | unusually heavy buying pushes a coin up |
 | Rising on-chain coins | many people buy a newer coin at once, and it can be sold again |
+| Price gaps between exchanges | a coin costs more on one exchange than on another, after fees |
+| Collect futures fees | futures buyers pay enough to hold the coin and the opposite bet |
+| Written by the AI | its own rule says so, see below |
 
 Every trade has a stop loss, a target and a time limit. Results include costs: 0.3% for a
 round trip on an exchange, 1.5% on-chain.
+
+### Arbitrage
+
+`services/arbitrage.js` looks every two minutes, on practice money only. Real orders are refused.
+
+- **Price gaps:** compares Binance, OKX, KuCoin and Bybit. A gap counts when it lasts until the
+  next look, both order books hold $1,000, and at least 0.1% is left after 0.3% in costs. Gaps
+  over 5%, or open for more than half an hour, are ignored: those are namesakes, or coins that
+  can't be deposited or withdrawn. Half the money waits on each exchange, so half of it earns.
+- **Futures fees:** buys a coin on OKX and bets the same amount on a fall. It opens when the fee
+  has paid 15% a year for three days, and closes under 5%, after 30 days, or if the price rises 50%.
+
+These trades are copied into practice accounts at once, and skipped for people who confirm each
+trade, because the prices would be gone. They don't count towards unlocking real money.
+
+### Strategies the AI writes
+
+Once a week the training also writes its own rules (`ml/lab/inventor.js`). A rule is data: two to
+four conditions from a fixed list, a stop loss, a target and a time limit. It is never code.
+
+1. About 480 rules are written, and the best are changed and mixed, on the first half of history.
+2. The best ten are tested on the next quarter. The more are tested, the stronger the proof needed.
+3. Winners must also make money in the last quarter. At most two are added, and often none is.
+
+They start on practice money. Only practice can prove them, because they were picked for their past
+results. At most six run at once. One is retired after 20 trades without a profit, or when it has
+made fewer than 20 in 90 days. A language model can suggest rules too, if the secrets
+`LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` are set on GitHub. They pass the same tests.
+
+### Which chain a coin is on
+
+Coins known from exchanges show their own blockchain, from CoinGecko's free lists, refreshed weekly
+(`services/homechain.js`). A coin not on those lists says "On exchanges".
 
 ## How the AI learns
 

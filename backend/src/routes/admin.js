@@ -11,7 +11,7 @@ import { decisions, overview, trades, users } from "../services/admin.js";
 import { JOBS, pauseJob, runJob } from "../services/jobs.js";
 import { clearStops, setKillSwitch, stops } from "../services/safety.js";
 import { setStrategyForAll } from "../services/lab.js";
-import { STRATEGY_IDS } from "../ml/lab/strategies.js";
+import { strategyOf } from "../ml/lab/strategies.js";
 import { editSettings, findRows } from "../store.js";
 
 export const adminRouter = Router();
@@ -88,7 +88,7 @@ adminRouter.post("/users/:id", ah(async (req, res) => {
 }));
 
 adminRouter.put("/strategies/:id", ah(async (req, res) => {
-  if (!STRATEGY_IDS.includes(req.params.id)) return res.status(404).json({ error: "no such strategy" });
+  if (!strategyOf(req.params.id)) return res.status(404).json({ error: "no such strategy" });
   if (typeof req.body?.on !== "boolean") return res.status(400).json({ error: "on must be true or false" });
   await setStrategyForAll(req.params.id, req.body.on);
   await record(req.deviceId, req.body.on ? "strategy:on" : "strategy:off", req.params.id);

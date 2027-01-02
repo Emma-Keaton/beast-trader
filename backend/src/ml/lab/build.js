@@ -45,10 +45,13 @@ const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);
  * @param ctx.fundingAt what futures buyers were paying at a time, as the live app sees it
  * @param ctx.ended     trading in this coin stopped, so whoever still held it sold at the last price
  * @param ctx.inputs    false leaves out what the model sees, when only results matter
+ * @param ctx.from      buys only from this time on, and `ctx.until` up to that one
  */
-export function replay(id, params, c, { btc, btcIndex, moodAt = () => 0, cost = costOf("cex"), costAt = () => cost, fundingAt = () => 0, allowed = () => true, ended = false, inputs = true } = {}) {
+export function replay(id, params, c, { btc, btcIndex, moodAt = () => 0, cost = costOf("cex"), costAt = () => cost, fundingAt = () => 0, allowed = () => true, ended = false, inputs = true, from = -Infinity, until = Infinity } = {}) {
   const out = [];
   for (let i = WARMUP; i < c.n - 1; i++) {
+    if (c.t[i] < from) continue;
+    if (c.t[i] > until) break;
     if (!allowed(i)) continue;
     const j = btc ? (btcIndex.get(c.t[i]) ?? -1) : i;
     if (!wants(id, params, c, i, btc ?? c, j)) continue;

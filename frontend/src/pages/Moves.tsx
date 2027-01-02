@@ -3,7 +3,7 @@ import { api, type MoneyMovement } from "../lib/api";
 import { useCurrency } from "../lib/CurrencyContext";
 import { shortAddr } from "../lib/format";
 import { PageHead } from "../components/Section";
-import { Card, Empty, SkeletonRows, cx } from "../components/ui";
+import { Card, Empty, SkeletonRows, chainName, cx } from "../components/ui";
 
 const KINDS = [
   { id: "", label: "Everything" },
@@ -24,8 +24,6 @@ const SIDE_WORDS: Record<string, string> = {
   up: "Rising",
   down: "Falling",
 };
-
-const CHAIN_NAMES: Record<string, string> = { solana: "Solana", base: "Base", ethereum: "Ethereum", bsc: "BNB Chain", arbitrum: "Arbitrum", polygon: "Polygon", avalanche: "Avalanche" };
 
 const EXCHANGES: Record<string, string> = { binance: "Binance", okx: "OKX", coinbase: "Coinbase", gate: "Gate.io" };
 
@@ -89,7 +87,7 @@ export default function Moves() {
                   <span className="min-w-0 truncate">
                     <span className="font-semibold">{m.symbol}</span>{" "}
                     <span className={cx("text-xs", m.side === "buy" || m.side === "up" ? "text-green-600 dark:text-bull" : m.side === "sell" || m.side === "down" ? "text-red-600 dark:text-bear" : "text-slate-500 dark:text-slate-400")}>{SIDE_WORDS[m.side] ?? m.side}</span>
-                    <span className="ml-1.5 text-xs text-slate-500 dark:text-slate-400">{m.chain === "cex" ? "on exchanges" : `on ${CHAIN_NAMES[m.chain] ?? m.chain}`}</span>
+                    <span className="ml-1.5 text-xs text-slate-500 dark:text-slate-400">{m.chain === "cex" ? (m.home_chain ?? "on exchanges") : chainName(m.chain)}</span>
                   </span>
                   <span className="tnum shrink-0 font-mono font-semibold">{m.kind.endsWith("_move") ? `${Number(m.detail?.price_change_pct) > 0 ? "+" : ""}${m.detail?.price_change_pct}%` : fmtCompact(Number(m.amount_usd))}</span>
                 </p>

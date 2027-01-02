@@ -11,6 +11,7 @@ import { certainty, summary } from "./record.js";
 import { lessons, replay, thresholdOf, train } from "./build.js";
 import { predictProbability } from "../logistic.js";
 import { FEATURES, STRATEGIES, WARMUP, series } from "./strategies.js";
+import { invent } from "./inventor.js";
 
 const DAY = 86_400_000;
 /** A coin must trade this many dollars per four hours, on average, or the prices are not ones anybody could get. */
@@ -81,13 +82,35 @@ const report = (trades) => {
 };
 
 /**
+ * Let the app write strategies of its own (`inventor.js`). Uses the coins it
+ * trades and the `extra` most traded others: enough to tell a real pattern from
+ * one coin's history, and small enough to try hundreds of ideas on.
+ */
+export function inventWide(data, { core = [], moodAt = () => 0, extraCost = 0, extra = 50, ...opts } = {}) {
+  const btc = series(stretches(data.coins.BTC, Infinity).at(-1).bars);
+  const btcIndex = new Map(btc.t.map((t, i) => [t, i]));
+  const [from, end] = [btc.t[WARMUP], btc.t[btc.n - 1]];
+  const cuts = { cutA: from + (end - from) * 0.5, cutB: from + (end - from) * 0.75 };
+  // Chosen by trading in the first half only. Picking today's favourites would favour coins that went on to do well.
+  const early = (d) => d.t.reduce((s, t, i) => (t <= cuts.cutA ? s + d.c[i] * d.v[i] : s), 0);
+  const others = Object.keys(data.coins).filter((s) => !core.includes(s)).map((s) => [early(data.coins[s]), s]).sort((a, b) => b[0] - a[0]).slice(0, extra).map(([, s]) => s);
+  const coins = [...core.filter((s) => data.coins[s]), ...others].flatMap((symbol) => stretches(data.coins[symbol], end).map(({ bars, ended }) => {
+    const dollars = series(bars.map((b) => ({ ...b, c: b.c * b.v }))).sma(30);
+    return { c: series(bars), ctx: { btc, btcIndex, moodAt, ended, allowed: (i) => dollars[i] >= MIN_DOLLARS, costAt: (i) => costFor(dollars[i]) + extraCost } };
+  }));
+  return invent(coins, cuts, opts);
+}
+
+/**
  * @param data     from `archive.load()`
  * @param core     the coins the app trades; the record a strategy is judged by
  * @param practice `{ strategy: [{ t, ret, x }] }`
  * @param extraCost what real purchases cost beyond the usual, from everybody's live trades
+ * @param rules    `{ id: params }` of strategies the app wrote, rebuilt beside the built-in ones
  * @returns `{ strategy: { params, model, threshold, backtest, trades } | null }`
  */
-export function buildWide(ids, data, { moodAt = () => 0, core = [], practice = {}, extraCost = 0, log = () => {} } = {}) {
+export function buildWide(ids, data, { moodAt = () => 0, core = [], practice = {}, extraCost = 0, rules = {}, log = () => {} } = {}) {
+  const variantsOf = (id) => (rules[id] ? [rules[id]] : STRATEGIES[id].variants);
   const btc = series(stretches(data.coins.BTC, Infinity).at(-1).bars);
   const btcIndex = new Map(btc.t.map((t, i) => [t, i]));
   const [from, end] = [btc.t[WARMUP], btc.t[btc.n - 1]];
@@ -108,11 +131,11 @@ export function buildWide(ids, data, { moodAt = () => 0, core = [], practice = {
   }
 
   // First pass: how did every rule do in the first half?
-  const tally = Object.fromEntries(ids.map((id) => [id, STRATEGIES[id].variants.map(() => ({ days: new Map(), n: 0 }))]));
+  const tally = Object.fromEntries(ids.map((id) => [id, variantsOf(id).map(() => ({ days: new Map(), n: 0 }))]));
   const used = new Set();
   for (const { symbol, c, ctx } of prepared()) {
     if (c.t[0] > cutA) continue;
-    for (const id of ids) STRATEGIES[id].variants.forEach((params, k) => {
+    for (const id of ids) variantsOf(id).forEach((params, k) => {
       for (const r of replay(id, params, c, { ...ctx, inputs: false })) {
         if (r.end > cutA) break;
         used.add(symbol);
@@ -133,7 +156,7 @@ export function buildWide(ids, data, { moodAt = () => 0, core = [], practice = {
       const m = mean(days);
       // The lower end of the likely range, so a lucky handful does not win.
       const score = m - Math.sqrt(mean(days.map((x) => (x - m) ** 2)) / days.length);
-      if (!chosen[id] || score > chosen[id].score) chosen[id] = { params: STRATEGIES[id].variants[k], score };
+      if (!chosen[id] || score > chosen[id].score) chosen[id] = { params: variantsOf(id)[k], score };
     }
     log(`${id}: ${chosen[id] ? `${JSON.stringify(chosen[id].params)}, early score ${(chosen[id].score * 100).toFixed(3)}%` : "too few trades"}`);
   }
@@ -175,7 +198,7 @@ export function buildWide(ids, data, { moodAt = () => 0, core = [], practice = {
         from: new Date(from).toISOString(),
         held_out_from: new Date(cutB).toISOString(),
         coins: new Set(all.map((r) => r.symbol)).size,
-        variants_tried: STRATEGIES[id].variants.length,
+        variants_tried: variantsOf(id).length,
         model_helps: helps,
         trained_on: { history: all.length, practice: lived.length },
         // Judged on the coins the app buys. `every_coin` says whether the idea holds in general.

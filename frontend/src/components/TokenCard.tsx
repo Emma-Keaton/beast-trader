@@ -83,7 +83,7 @@ export function TokenCard({
         </p>
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           <DeltaPill value={period === "7d" ? token.change_7d : token.change_24h} />
-          <ChainBadge chain={token.chain} source={token.source} />
+          <ChainBadge chain={token.chain} source={token.source} home={token.home_chain} />
           {token.born_at && <span className="chip bg-amber-500/15 text-amber-800 dark:text-amber-300">{ageOf(token.born_at)}</span>}
           {token.liquidity_usd != null && (
             <span className="chip bg-slate-500/10 text-slate-500 dark:text-slate-400">

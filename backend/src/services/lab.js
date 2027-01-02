@@ -13,7 +13,8 @@ import { predictProbability } from "../ml/logistic.js";
 import { runOnnx, toOnnx } from "../ml/onnx.js";
 import { build } from "../ml/lab/build.js";
 import { costOf, judge } from "../ml/lab/record.js";
-import { BAR_MS, FEATURES, STRATEGIES, STRATEGY_IDS, WARMUP, featuresAt, levels, series, wants } from "../ml/lab/strategies.js";
+import { BAR_MS, FEATURES, STRATEGIES, STRATEGY_IDS, WARMUP, featuresAt, isInvented, levels, series, strategyOf, wants } from "../ml/lab/strategies.js";
+import { describe, ruleId, validRule } from "../ml/lab/inventor.js";
 import { profileFor } from "../ml/chains.js";
 import { TtlCache } from "../core/cache.js";
 import { everyRow, findRows, insertNew, insertRow, loadState, saveState, updateWhere } from "../store.js";
@@ -26,6 +27,7 @@ import { sourceRecord, updateSourceRecord } from "./sourceRecord.js";
 import { refusedTips } from "./signals/hindsight.js";
 import { exitReason } from "./onchain/trade.js";
 import { brain } from "./brain.js";
+import { arbValue, arbitrageView } from "./arbitrage.js";
 import { checkToken } from "./onchain/tokencheck.js";
 import { isTokenAddress } from "./onchain/chains.js";
 
@@ -42,7 +44,8 @@ export const forget = () => cache.clear();
 /* ── versions ─────────────────────────────────────────────────────────────── */
 
 const versionsWith = (status) => findRows("strategy_versions", { status }, { limit: 50 });
-const inUse = async () => (await Promise.all([versionsWith("active"), versionsWith("testing")])).flat();
+/** Arbitrage runs by itself, in `arbitrage.js`. */
+const inUse = async () => (await Promise.all([versionsWith("active"), versionsWith("testing")])).flat().filter((v) => !strategyOf(v.strategy)?.arbitrage);
 const settledOf = async (versionId) =>
   (await findRows("lab_trades", { version_id: versionId, status: "settled" }, { order: "opened_at.desc", limit: 1000 })).filter((t) => !t.skipped_reason).reverse();
 
@@ -78,7 +81,7 @@ async function save(strategy, built, status) {
   return insertRow("strategy_versions", {
     strategy,
     status,
-    source: "built",
+    source: isInvented(strategy) ? "invented" : "built",
     params: built.params,
     model: built.model,
     onnx: await exportModel(built.model),
@@ -101,7 +104,7 @@ export async function practiceOf(id, { max = 1000 } = {}) {
     if (page.length < 1000 || rows.length >= max) break;
   }
   return rows
-    .filter((t) => Array.isArray(t.features) && t.features.length === (STRATEGIES[id].features ?? FEATURES).length)
+    .filter((t) => Array.isArray(t.features) && t.features.length === (strategyOf(id).features ?? FEATURES).length)
     .map((t) => ({ t: Date.parse(t.opened_at), ret: Number(t.return_pct), x: t.features }));
 }
 
@@ -131,7 +134,9 @@ export async function learn({ force = false, history, mood, built: ready, now = 
   await updateSourceRecord(now).catch((err) => console.warn("[lab] source record:", err.message));
   const due = [];
   const leave = !ready && !force && (await weeklyRuns(now));
-  for (const id of STRATEGY_IDS) {
+  const own = [...new Set((await versionsWith("active")).map((v) => v.strategy).filter(isInvented))];
+  for (const id of [...STRATEGY_IDS, ...own]) {
+    if (strategyOf(id).arbitrage) continue; // a fixed rule, with nothing to learn
     const all = await findRows("strategy_versions", { strategy: id }, { limit: 20 });
     let active = all.find((v) => v.status === "active");
     const testing = all.find((v) => v.status === "testing");
@@ -152,8 +157,8 @@ export async function learn({ force = false, history, mood, built: ready, now = 
     }
     const age = active ? now - Date.parse(all[0].created_at) : Infinity;
     const fresh = active ? (await settledOf(active.id)).filter((t) => Date.parse(t.settled_at) > Date.parse(all[0].created_at)).length : 0;
-    const firstWide = ready && active && all[0].source === "built" && !all[0].backtest?.dataset && !STRATEGIES[id].practiceOnly;
-    if (active && leave) {
+    const firstWide = ready && active && all[0].source === "built" && !all[0].backtest?.dataset && !strategyOf(id).practiceOnly;
+    if (active && (leave || (isInvented(id) && !ready?.[id]))) {
       report[id] = "the weekly training builds the next version";
       continue;
     }
@@ -164,12 +169,12 @@ export async function learn({ force = false, history, mood, built: ready, now = 
     due.push({ id, active });
   }
   if (due.length) {
-    const needsHistory = !ready && due.some((d) => !STRATEGIES[d.id].practiceOnly);
+    const needsHistory = !ready && due.some((d) => !strategyOf(d.id).practiceOnly);
     // Half at a time: quick, and still inside the free limits.
     const bars = history ?? (needsHistory ? Object.assign({}, ...(await Promise.all([0, 1].map((k) => market(UNIVERSE.filter((_, i) => i % 2 === k), 3000, { gapMs: 1500 }))))) : {});
     const moodAt = ready ? null : (mood ?? (await moodHistory())).at;
     for (const { id, active } of due) {
-      if (!ready && !STRATEGIES[id].practiceOnly && !(bars.BTC?.length > 1000)) {
+      if (!ready && !strategyOf(id).practiceOnly && !(bars.BTC?.length > 1000)) {
         report[id] = "no price history available";
         continue;
       }
@@ -191,6 +196,50 @@ export async function learn({ force = false, history, mood, built: ready, now = 
   if (ready) await saveState(WEEKLY, { at: new Date(now).toISOString() });
   await saveState("lab_learn", { at: new Date(now).toISOString(), report });
   return report;
+}
+
+/** How many strategies of its own the app runs at once. More would only add lucky ones. */
+export const MAX_INVENTED = 6;
+const INVENTED_TRADES = 20;
+const INVENTED_MAX_DAYS = 90;
+
+/**
+ * Put strategies the app wrote to work on practice money, and retire the ones
+ * that did not live up to their test.
+ * @param made `{ id: { params, model, threshold, backtest } }`
+ */
+export async function adopt(made = {}, now = Date.now()) {
+  const out = { added: [], retired: [], full: 0 };
+  const mine = (await versionsWith("active")).filter((v) => isInvented(v.strategy));
+  let running = 0;
+  for (const v of mine) {
+    const trades = await settledOf(v.id);
+    const firstAt = Math.min(...(await findRows("strategy_versions", { strategy: v.strategy }, { limit: 50 })).map((x) => Date.parse(x.created_at)));
+    const failed = trades.length >= INVENTED_TRADES && averageOf(trades) <= 0;
+    const idle = trades.length < INVENTED_TRADES && now - firstAt > INVENTED_MAX_DAYS * DAY;
+    if (!failed && !idle) {
+      running++;
+      continue;
+    }
+    for (const t of await findRows("strategy_versions", { strategy: v.strategy, status: "testing" }, { limit: 5 })) await setStatus(t, "testing", "retired");
+    await setStatus(v, "active", "retired");
+    out.retired.push(describe(v.params).name);
+  }
+  for (const [id, built] of Object.entries(made)) {
+    const rule = validRule(built?.params);
+    if (!rule || ruleId(rule) !== id) continue;
+    // A rule that already had its chance does not get another.
+    if ((await findRows("strategy_versions", { strategy: id }, { limit: 1 })).length) continue;
+    if (running >= MAX_INVENTED) {
+      out.full++;
+      continue;
+    }
+    await save(id, { ...built, params: rule }, "active");
+    running++;
+    out.added.push(describe(rule).name);
+  }
+  forget();
+  return out;
 }
 
 /** Trades the model turned down are still followed to the end, or nobody could tell whether it was right. */
@@ -325,6 +374,7 @@ export async function scan(opts = {}) {
 
 /** Live price of a listed or on-chain coin. */
 export async function priceNow({ venue, chain, symbol, token_mint }) {
+  if (venue === "arb") return arbValue(token_mint);
   if (venue === "dex") return (await pairByAddress(chain, token_mint))?.price_usd ?? null;
   // The list does not hold every coin a person may buy. Without a price, a stop loss never fires.
   return (await listedCoins().catch(() => ({})))[symbol]?.price ?? (await listedTicker(symbol))?.price_usd ?? null;
@@ -356,14 +406,19 @@ export async function settle({ priceOf = priceNow, now = Date.now() } = {}) {
 export function standings() {
   return cache.fetch("standings", async () => {
     const [active, testing] = await Promise.all([versionsWith("active"), versionsWith("testing")]);
-    return Promise.all(STRATEGY_IDS.map(async (id) => {
+    const own = active.filter((v) => isInvented(v.strategy)).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).map((v) => v.strategy);
+    return Promise.all([...STRATEGY_IDS, ...own].map(async (id) => {
       const v = active.find((x) => x.strategy === id);
-      const { name, plain, practiceOnly = false } = STRATEGIES[id];
+      const invented = isInvented(id);
+      const { practiceOnly = false, arbitrage = false } = strategyOf(id);
+      const { name, plain } = invented ? describe(v.params) : STRATEGIES[id];
       if (!v) return { id, name, plain, level: "preparing", missing: [], open: 0 };
       const [practice, open] = await Promise.all([settledOf(v.id), findRows("lab_trades", { version_id: v.id, status: "open" }, { limit: 500 })]);
       return {
         id, name, plain,
-        ...judge({ practice, heldOut: v.backtest?.returns ?? [], practiceOnly: practiceOnly || v.source === "imported" }),
+        ...judge({ practice, heldOut: v.backtest?.returns ?? [], practiceOnly: practiceOnly || v.source === "imported", chosen: invented }),
+        by_ai: invented,
+        arbitrage,
         practice_only: practiceOnly,
         open: open.filter((t) => !t.skipped_reason).length,
         version: { id: v.id, since: v.activated_at, model: Boolean(v.model || v.onnx), onnx: Boolean(v.onnx), filters: Number(v.threshold) > 0, trained_on: v.backtest?.trained_on ?? null, source: v.source },
@@ -390,7 +445,8 @@ export async function followed(settings) {
 export async function freshPicks(now = Date.now()) {
   const active = new Set((await versionsWith("active")).map((v) => v.id));
   return (await findRows("lab_trades", { status: "open" }, { order: "opened_at.desc", limit: 200 }))
-    .filter((t) => active.has(t.version_id) && !t.skipped_reason && now - Date.parse(t.opened_at) < FRESH_MS);
+    // Arbitrage is copied the moment it is found. Minutes later the prices are gone.
+    .filter((t) => t.venue !== "arb" && active.has(t.version_id) && !t.skipped_reason && now - Date.parse(t.opened_at) < FRESH_MS);
 }
 
 /** Were the purchases it turned down worth turning down? */
@@ -401,17 +457,22 @@ async function blockedRecord() {
 }
 
 export async function report() {
-  const [strategies, sources, blocked, last, recent] = await Promise.all([
+  const [strategies, sources, blocked, last, recent, arbitrage, writing] = await Promise.all([
     standings(),
     sourceRecord(),
     blockedRecord(),
     loadState("lab_learn"),
     findRows("lab_trades", {}, { order: "opened_at.desc", limit: 60 }),
+    arbitrageView(),
+    loadState("inventor"),
   ]);
   const active = new Set(strategies.map((s) => s.version?.id));
   const { referee = null, users_trades = 0, at = null } = await brain();
   return {
     strategies,
+    arbitrage,
+    /** What the last round of writing strategies tried. */
+    writing: writing ? { at: writing.at, tried: writing.tried, checked: writing.checked, added: writing.added } : null,
     referee: { at, users_trades, has_vote: Boolean(referee?.helps), record: referee?.record ?? null },
     sources,
     blocked,

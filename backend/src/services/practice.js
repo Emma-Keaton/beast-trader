@@ -41,10 +41,11 @@ export async function closePractice({ priceOf = priceNow, now = Date.now() } = {
  * Has this user seen the AI make money on paper?
  *
  * Only trades the AI chose count. Tips from outside sources and trades placed by
- * hand are left out, so practice mode stays a safe place to test them.
+ * hand are left out, so practice mode stays a safe place to test them. So is
+ * arbitrage: it can't use real money yet, so it must not unlock it either.
  */
 export async function practiceRecord(deviceId, now = Date.now()) {
-  const mine = async (status, opts) => (await everyRow("orders", { device_id: deviceId, mode: "paper", status }, opts)).filter((o) => o.strategy);
+  const mine = async (status, opts) => (await everyRow("orders", { device_id: deviceId, mode: "paper", status }, opts)).filter((o) => o.strategy && o.venue !== "arb");
   const [done, open] = await Promise.all([mine("settled", { since: ["settled_at", new Date(now - WINDOW_MS).toISOString()] }), mine("filled_paper")]);
   const s = summary(done.map((o) => Number(o.pnl_pct)));
   const profit = done.reduce((t, o) => t + (Number(o.pnl_usd) || 0), 0);

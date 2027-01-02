@@ -47,8 +47,9 @@ import { practiceRecord } from "../services/practice.js";
 import { PRACTICE, restartPractice } from "../services/practiceAccount.js";
 import { amountProblem, portfolio, tooSmall } from "../services/portfolio.js";
 import { newCoins } from "../services/newcoins.js";
+import { withHome } from "../services/homechain.js";
 import { MAX_PICKS, WINDOWS, performers, pickProblem, searchListed } from "../services/performers.js";
-import { STRATEGY_IDS } from "../ml/lab/strategies.js";
+import { strategyOf } from "../ml/lab/strategies.js";
 
 /**
  * Express 4 does not await async handlers, so a rejected promise never
@@ -176,7 +177,7 @@ const market = (fn) => ah(async (req, res) => {
 publicRouter.get("/markets/trending", market(async (_req, res) => {
   // `trending()` is not declared async but returns `cache.fetch(...)`, a promise.
   // Without the await, `res.json` receives a Promise and serialises it to `{}`.
-  res.json((await trendingCrypto()) ?? []);
+  res.json((await withHome(await trendingCrypto())) ?? []);
 }));
 
 publicRouter.get("/markets/movers", market(async (req, res) => {
@@ -283,7 +284,7 @@ export const deviceRouter = Router();
 
 // watchlist CRUD
 deviceRouter.get("/watchlist", ah(async (req, res) => {
-  res.json(await listCollection("watchlist", req.deviceId, "created_at.asc"));
+  res.json(await withHome(await listCollection("watchlist", req.deviceId, "created_at.asc")));
 }));
 
 deviceRouter.post("/watchlist", perUser(60), ah(async (req, res) => {
@@ -456,7 +457,7 @@ deviceRouter.get("/strategies", ah(async (req, res) => {
 
 /** Turn one strategy on or off for this user. */
 deviceRouter.put("/strategies/:id", ah(async (req, res) => {
-  if (!STRATEGY_IDS.includes(req.params.id)) return res.status(404).json({ error: "no such strategy" });
+  if (!strategyOf(req.params.id)) return res.status(404).json({ error: "no such strategy" });
   if (typeof req.body?.on !== "boolean") return res.status(400).json({ error: "on must be true or false" });
   await editSettings(req.deviceId, (s) => {
     const off = new Set(Array.isArray(s.strategies_off) ? s.strategies_off : []);
@@ -521,7 +522,7 @@ deviceRouter.post("/trades/:id/close", rateLimit({ max: 10, key: (req) => req.de
       return done ? res.json(done) : closed();
     }
   }
-  const price = await priceNow(o).catch(() => null) ?? (o.venue === "dex" ? null : (await marketSnapshot({ symbol: o.symbol }).catch(() => null))?.price_usd);
+  const price = await priceNow(o).catch(() => null) ?? (o.venue !== "cex" ? null : (await marketSnapshot({ symbol: o.symbol }).catch(() => null))?.price_usd);
   if (!price) return res.status(503).json({ error: "We can't get a price for this coin right now. Please try again in a moment." });
   if (o.mode === "live") {
     const done = await closeOnExchange(o, price, "you chose to sell");

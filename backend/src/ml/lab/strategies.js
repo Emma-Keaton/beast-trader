@@ -61,9 +61,57 @@ export const STRATEGIES = {
     features: ["change_1h", "change_24h", "liquidity", "buy_share", "turnover", "btc_24h", "mood", "money_flow"],
     params: { stopPct: 0.12, targetPct: 0.25, maxBars: 12 },
   },
+  /** Arbitrage follows a fixed rule in services/arbitrage.js, so there is nothing to train. */
+  arb_gap: {
+    name: "Price gaps between exchanges",
+    plain: "Arbitrage. Buys a coin where it is cheaper and sells it at the same moment where it costs more.",
+    practiceOnly: true, arbitrage: true, features: [], params: {},
+  },
+  arb_carry: {
+    name: "Collect futures fees",
+    plain: "Arbitrage. Buys a coin and bets the same amount on a fall, so the price hardly matters, and collects the fee futures buyers pay.",
+    practiceOnly: true, arbitrage: true, features: [], params: {},
+  },
 };
 
 export const STRATEGY_IDS = Object.keys(STRATEGIES);
+
+/* ── strategies the app wrote itself ──────────────────────────────────────── */
+
+/** Written by `inventor.js`. The whole rule is in the version's `params`, as data. */
+export const isInvented = (id) => /^ai_[0-9a-f]{10}$/.test(String(id));
+
+/** One condition over a whole series, worked out once however many rules use it. */
+const CHECKS = {
+  above_average: (c, v) => c.close.map((x, i) => x > c.sma(v)[i]),
+  below_average: (c, v) => c.close.map((x, i) => x < c.sma(v)[i]),
+  new_high: (c, v) => c.close.map((x, i) => i > 0 && x > c.highest(v)[i - 1]),
+  new_low: (c, v) => c.low.map((x, i) => i > 0 && x < c.lowest(v)[i - 1]),
+  rose: (c, v) => c.close.map((x, i) => i >= 6 && x / c.close[i - 6] - 1 > v / 100),
+  fell: (c, v) => c.close.map((x, i) => i >= 6 && x / c.close[i - 6] - 1 < -v / 100),
+  week_up: (c, v) => c.close.map((x, i) => i >= 42 && x / c.close[i - 42] - 1 > v / 100),
+  week_down: (c, v) => c.close.map((x, i) => i >= 42 && x / c.close[i - 42] - 1 < -v / 100),
+  busy: (c, v) => c.volume.map((x, i) => x > v * c.avgVolume[i]),
+  quiet: (c, v) => c.volume.map((x, i) => x < v * c.avgVolume[i]),
+  oversold: (c, v) => c.rsi.map((x) => x < v),
+  strong: (c, v) => c.rsi.map((x) => x > v),
+  closes_high: (c, v) => c.close.map((x, i) => c.high[i] > c.low[i] && (x - c.low[i]) / (c.high[i] - c.low[i]) >= v),
+  closes_low: (c, v) => c.close.map((x, i) => c.high[i] > c.low[i] && (x - c.low[i]) / (c.high[i] - c.low[i]) <= v),
+  calm: (c, v) => c.atr.map((x, i) => x / c.close[i] < v),
+  wild: (c, v) => c.atr.map((x, i) => x / c.close[i] > v),
+};
+export const CHECK_IDS = Object.keys(CHECKS);
+const INVENTED = {
+  invented: true,
+  /** All conditions true now, and not already true a bar ago, so one move is bought once. */
+  enter(c, i, p) {
+    const hits = p.when.map(({ is, value }) => c.once(`is:${is}:${value}`, () => CHECKS[is](c, value)));
+    return hits.every((h) => h[i]) && !hits.every((h) => h[i - 1]);
+  },
+};
+
+/** What the app knows about a strategy, built in or written by itself. */
+export const strategyOf = (id) => (Object.hasOwn(STRATEGIES, id) ? STRATEGIES[id] : isInvented(id) ? INVENTED : undefined);
 
 /** Bars needed before the first usable value. */
 export const WARMUP = 201;
@@ -113,7 +161,7 @@ export function series(bars) {
   const up = smooth(change.map((d) => Math.max(d, 0)), 14);
   const down = smooth(change.map((d) => Math.max(-d, 0)), 14);
   return {
-    t: get("t"), open, high, low, close, volume, n,
+    once, t: get("t"), open, high, low, close, volume, n,
     sma: (len) => once(`sma${len}`, () => rolling(close, len)),
     highest: (len) => once(`hi${len}`, () => extreme(high, len, (a, b) => a >= b)),
     lowest: (len) => once(`lo${len}`, () => extreme(low, len, (a, b) => a <= b)),
@@ -132,7 +180,7 @@ const clip = (x, lim = 10) => (Number.isFinite(x) ? Math.max(-lim, Math.min(lim,
 
 /** Does this strategy want to buy at bar `i`? `j` is Bitcoin's bar at the same time. */
 export function wants(id, params, c, i, btc, j) {
-  if (!(c.atr[i] > 0) || !STRATEGIES[id].enter(c, i, params)) return false;
+  if (!(c.atr[i] > 0) || !strategyOf(id).enter(c, i, params)) return false;
   return !params.market || (j >= 0 && btc.close[j] > btc.sma(100)[j]);
 }
 

@@ -180,12 +180,13 @@ and only for a user whose own practice trades made a profit.
 | flow | 1 min | large trades on Binance, OKX, Coinbase and Gate.io, futures bets, volume bursts, whale transfers |
 | poll | 2 min | what the AI thinks of each coin people follow |
 | positions | 1 min | sells at the stop loss, target or time limit: practice, trading wallet and exchange |
+| arbitrage | 2 min | compares exchanges and futures fees, practice money only |
 | dex | 10 min | trending pools on seven chains |
 | autoexec | 10 min | looks for strategy trades, then copies them to each user |
 | improve | 6 h | learns from finished trades, updates how much each source counts, tries out new versions |
 | daily | 08:00 UTC | sends each Telegram user their last 24 hours, if they traded |
 | prune | daily | keeps the database inside 500 MB |
-| Weekly training (GitHub) | Sunday 03:23 UTC | retrains every strategy on every coin and puts new versions on trial |
+| Weekly training (GitHub) | Sunday 03:23 UTC | retrains every strategy on every coin, puts new versions on trial, and writes new strategies |
 
 Messages in groups the bot belongs to arrive by webhook, so they are read at once
 instead of on the one-minute schedule.

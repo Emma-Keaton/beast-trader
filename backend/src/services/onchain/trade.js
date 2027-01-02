@@ -162,7 +162,7 @@ async function finishSale(o, r, why) {
 export function exitReason(o, price, now = Date.now()) {
   if (price > 0 && Number(o.stop_loss) > 0 && price <= Number(o.stop_loss)) return "it reached your stop loss";
   if (price > 0 && Number(o.take_profit) > 0 && price >= Number(o.take_profit)) return "it reached the target";
-  if (o.due_at && Date.parse(o.due_at) <= now) return "its planned holding time ended";
+  if (o.due_at && Date.parse(o.due_at) <= now) return o.venue === "arb" ? "both sides were closed" : "its planned holding time ended";
   return null;
 }
 

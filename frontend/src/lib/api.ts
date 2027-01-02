@@ -114,6 +114,7 @@ export interface MoneyMovement {
   kind: "cex_trade" | "cex_spike" | "dex_spike" | "whale_transfer" | "open_bets" | "cex_move" | "dex_move";
   symbol: string;
   chain: string;
+  home_chain?: string;
   side: string;
   amount_usd: number;
   from_address: string | null;
@@ -250,6 +251,9 @@ export interface Strategy {
   held_out?: Results;
   needed_trades?: number;
   practice_only?: boolean;
+  /** Written by the AI itself during weekly training. */
+  by_ai?: boolean;
+  arbitrage?: boolean;
   open: number;
   /** A newer version is being tried beside this one. */
   trial?: boolean;
@@ -261,6 +265,7 @@ export interface LabTrade {
   strategy: string;
   symbol: string;
   chain: string;
+  venue?: "cex" | "dex" | "arb";
   entry_price: number;
   stop_loss: number | null;
   take_profit: number | null;
@@ -272,6 +277,14 @@ export interface LabTrade {
 
 export interface StrategyReport {
   strategies: Strategy[];
+  /** What the last look for arbitrage found. Null when it is not running. */
+  arbitrage?: {
+    at: string;
+    gaps: { coins: number; exchanges: string[]; best: { symbol: string; buy: string; sell: string; net: number }[] };
+    fees: { open: number; best: { symbol: string; yearly: number }[] };
+  } | null;
+  /** The last time the AI wrote strategies. */
+  writing?: { at: string; tried: number; checked: number; added: string[] } | null;
   trades: LabTrade[];
   last_learned: string | null;
   /** What happened to the trades and tips the AI turned down. */
@@ -503,6 +516,8 @@ export interface Token {
   /** One of the coins the AI trades without being asked. */
   by_default?: boolean;
   chain?: string | null;
+  /** The blockchain of a coin known from exchanges: "Bitcoin", "Solana". */
+  home_chain?: string;
   dex?: string;
   pair_address?: string;
   liquidity_usd?: number | null;

@@ -20,7 +20,7 @@ export const PROOF = {
 };
 
 /** What a round trip costs: fees, plus the price moving while we trade. */
-export const costOf = (venue) => (venue === "dex" ? 0.015 : 0.003);
+export const costOf = (venue) => (venue === "dex" ? 0.015 : venue === "arb" ? 0 : 0.003); // an arbitrage value already has its fees taken off
 
 const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);
 
@@ -50,15 +50,17 @@ export function certainty(returns) {
 /**
  * @param practice  settled practice trades, oldest first: `{ return_pct, opened_at }`
  * @param heldOut   returns from the held-back part of history
+ * @param chosen    it was picked because its held-back results were good
  * @returns `{ level, reasons, practice, certainty }`, where level is
  *   proven | promising | learning | weak
  */
-export function judge({ practice, heldOut = [], practiceOnly = false, minDays = PROOF.minDays, now = Date.now() }) {
+export function judge({ practice, heldOut = [], practiceOnly = false, chosen = false, minDays = PROOF.minDays, now = Date.now() }) {
   const rets = practice.map((t) => Number(t.return_pct)).filter(Number.isFinite);
   const s = summary(rets);
   const days = practice.length ? (now - Date.parse(practice[0].opened_at)) / 86_400_000 : 0;
   const need = practiceOnly ? PROOF.minTradesPracticeOnly : PROOF.minTrades;
-  const sure = certainty([...heldOut, ...rets]);
+  // A strategy picked out of hundreds owes its past results partly to luck. Only practice can vouch for it.
+  const sure = certainty(chosen ? rets : [...heldOut, ...rets]);
   const recent = mean(rets.slice(-Math.max(10, Math.floor(rets.length * 0.4))));
   const missing = [];
   if (rets.length < need) missing.push(`${need - rets.length} more finished practice trades`);

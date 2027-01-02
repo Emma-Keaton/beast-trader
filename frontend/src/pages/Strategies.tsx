@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Outlet } from "react-router-dom";
 import { api, type Results, type Strategy, type StrategyReport } from "../lib/api";
 import { useCurrency } from "../lib/CurrencyContext";
-import { STRATEGY_NAMES } from "../lib/features";
+import { strategyName } from "../lib/features";
 import { PracticeProgress } from "../components/Practice";
 import { PageHead, Switch, Tabs } from "../components/Section";
 import { useToast } from "../components/Toast";
@@ -36,6 +36,18 @@ function ResultLine({ label, r }: { label: string; r?: Results }) {
       <dd className="tnum">{r?.trades ? `${r.trades} trades, ${Math.round((r.win_rate ?? 0) * 100)}% won, ${(r.average ?? 0) >= 0 ? "+" : "−"}${Math.abs((r.average ?? 0) * 100).toFixed(2)}% on average` : "No trades yet"}</dd>
     </div>
   );
+}
+
+const pct = (x: number, digits = 2) => `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixed(digits)}%`;
+
+/** What arbitrage sees right now, so a quiet day is not mistaken for a broken one. */
+function ArbitrageNow({ id, a }: { id: string; a: StrategyReport["arbitrage"] }) {
+  if (!a) return null;
+  const [gap, fee] = [a.gaps.best[0], a.fees.best[0]];
+  const text = id === "arb_gap"
+    ? `Comparing ${a.gaps.coins} coins on ${a.gaps.exchanges.join(", ")}. ${!gap ? "" : gap.net > 0 ? `Widest gap now: ${gap.symbol}, ${pct(gap.net)} after fees.` : `No gap is wide enough now. The closest is ${gap.symbol}, ${pct(gap.net)} after fees.`}`
+    : fee ? `Highest fee now: ${fee.symbol}, ${(fee.yearly * 100).toFixed(0)}% a year before costs.` : "No coin pays enough right now to cover the costs.";
+  return <p className="mt-3 rounded-control bg-slate-500/10 px-3 py-2 text-sm">{text}</p>;
 }
 
 export default function Strategies() {
@@ -90,14 +102,15 @@ export default function Strategies() {
               return (
                 <li key={s.id}>
                   <Card className={cx("p-5", !s.on && "opacity-75")}>
-                    <Switch title={<span className="font-display text-base">{s.name}</span>} hint={s.plain} checked={s.on} disabled={busy === s.id}
+                    <Switch title={<span className="font-display text-base">{s.name}{s.by_ai && <span className="chip ml-2 bg-violet-500/10 align-middle font-sans text-violet-700 dark:text-violet-300">Written by the AI</span>}</span>} hint={s.plain} checked={s.on} disabled={busy === s.id}
                       onChange={(on) => change(s.id, () => api.setStrategy(s.id, on), (r) => ({ ...r, strategies: r.strategies.map((x) => (x.id === s.id ? { ...x, on } : x)) }))} />
                     <p className="mt-3 text-sm"><span className={cx("mr-2 inline-block rounded-full px-2.5 py-1 text-xs font-semibold", l.tone)}>{l.word}</span>{l.means}</p>
+                    {s.arbitrage && <ArbitrageNow id={s.id} a={report.arbitrage} />}
                     {s.paused && <p className="mt-2 text-sm text-amber-700 dark:text-amber-300">Paused for everyone at the moment, so it makes no new trades for you.</p>}
                     {s.level !== "preparing" && (
                       <dl className="mt-3 space-y-1">
                         <ResultLine label="Practice, all users" r={s.practice} />
-                        {s.practice_only ? <p className="text-xs text-slate-500 dark:text-slate-400">New coins have no price history to test on, so this one needs more practice than the others.</p> : <ResultLine label="On past prices" r={s.held_out} />}
+                        {s.practice_only ? <p className="text-xs text-slate-500 dark:text-slate-400">{s.arbitrage ? "Arbitrage uses practice money only. It can't place real orders yet." : "New coins have no price history to test on, so this one needs more practice than the others."}</p> : <ResultLine label="On past prices" r={s.held_out} />}
                       </dl>
                     )}
                     {s.missing.length > 0 && (
@@ -112,6 +125,9 @@ export default function Strategies() {
               );
             })}
           </ul>
+          <p className="muted-caption">{report.writing
+            ? `The AI also writes its own strategies, once a week. Last time it tried ${report.writing.tried.toLocaleString()} ideas, tested the best ${report.writing.checked} on prices they had not seen, and ${report.writing.added.length ? `added ${report.writing.added.join(" and ")}` : "added none, because none was good enough"}.`
+            : "The AI also writes its own strategies, once a week. Those that pass its tests appear in this list."}</p>
 
           <section>
             <h2 className="mb-1 font-display text-lg font-bold">Who the AI listens to</h2>
@@ -174,11 +190,11 @@ export default function Strategies() {
                 {report.trades.slice(0, 10).map((t) => (
                   <div key={t.id} className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
                     <div className="min-w-0">
-                      <p className="font-semibold">{t.symbol} <span className="font-normal text-slate-500 dark:text-slate-400">at {fmt(Number(t.entry_price))}</span></p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">{STRATEGY_NAMES[t.strategy] ?? t.strategy}, {new Date(t.opened_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</p>
+                      <p className="font-semibold">{t.symbol} <span className="font-normal text-slate-500 dark:text-slate-400">{t.venue === "arb" ? "arbitrage" : `at ${fmt(Number(t.entry_price))}`}</span></p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">{report.strategies.find((s) => s.id === t.strategy)?.name ?? strategyName(t.strategy)}, {new Date(t.opened_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</p>
                     </div>
                     <span className={cx("tnum shrink-0 font-mono text-sm font-semibold", t.status === "open" ? "text-slate-500 dark:text-slate-400" : Number(t.return_pct) >= 0 ? "text-green-600 dark:text-bull" : "text-red-600 dark:text-bear")}>
-                      {t.status === "open" ? "Open" : `${(Number(t.return_pct) * 100).toFixed(1)}%`}
+                      {t.status === "open" ? "Open" : `${(Number(t.return_pct) * 100).toFixed(t.venue === "arb" ? 2 : 1)}%`}
                     </span>
                   </div>
                 ))}

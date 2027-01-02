@@ -13,6 +13,7 @@ import { UNIVERSE, listedCoins } from "./bars.js";
 import { cleanName } from "./clean.js";
 import { allMovers, pairByAddress } from "./data.js";
 import { isTokenAddress } from "./onchain/chains.js";
+import { withHome } from "./homechain.js";
 import { isStable } from "./movers.js";
 
 export const WINDOWS = ["24h", "7d"];
@@ -97,7 +98,7 @@ export async function performers(window = "24h", limit = 12) {
   if (problem && !moving.length) throw problem;
   return {
     window,
-    exchange: best(listed).slice(0, limit),
+    exchange: await withHome(best(listed).slice(0, limit)),
     onchain: acrossChains(best(moving.filter((t) => isDex(t.chain) && isTokenAddress(t.chain, t.address) && !isStable(t.symbol) && t.liquidity_usd >= profileFor(t.chain).minLiquidityUsd)), limit),
   };
 }
@@ -105,10 +106,10 @@ export async function performers(window = "24h", limit = 12) {
 /** Exchange coins matching a search, so "bitcoin" finds Bitcoin and not only its on-chain copies. */
 export async function searchListed(q) {
   const want = q.toUpperCase();
-  return (await tradable())
+  return withHome((await tradable())
     .filter((t) => t.symbol.startsWith(want) || t.name.toUpperCase().startsWith(want))
     .sort((a, b) => (b.symbol === want) - (a.symbol === want) || b.volume_h24 - a.volume_h24)
-    .slice(0, 6);
+    .slice(0, 6));
 }
 
 /* ── picks ────────────────────────────────────────────────────────────────── */

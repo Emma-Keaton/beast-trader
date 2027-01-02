@@ -5,7 +5,8 @@ import { callTelegram, esc, openApp, sendMessage } from "../core/telegramApi.js"
 import { signedUsd } from "./tradealerts.js";
 import { deleteRow, editSettings, ensureUser, everyRow, findRows, getSettings, insertNew, loadState, saveState, updateWhere } from "../store.js";
 import { recentMovements } from "./marketflow.js";
-import { coinKey, placeName, worthTelling } from "./movers.js";
+import { withHome } from "./homechain.js";
+import { coinKey, placeName, whereOf, worthTelling } from "./movers.js";
 import { performers } from "./performers.js";
 import { marketSnapshot } from "./snapshot.js";
 import { research } from "./research.js";
@@ -53,16 +54,16 @@ export async function notifySignal(deviceId, result) {
 const FLOW_WORD = { buy: "bought", sell: "sold", inflow: "moved to an exchange", outflow: "left an exchange", transfer: "transferred" };
 const signedPct = (n) => `${n > 0 ? "+" : ""}${Number(n).toFixed(1)}%`;
 const flowLine = (m) => m.kind.endsWith("_move")
-  ? `${m.side === "up" ? "🟢" : "🔴"} <b>${esc(m.symbol)}</b> ${signedPct(m.detail?.price_change_pct ?? 0)} in ${m.detail?.hours === 1 ? "an hour" : "a day"} <i>(${esc(placeName(m.chain))})</i>`
-  : m.kind.endsWith("_spike") ? `• <b>${esc(m.symbol)}</b> ${esc(m.detail?.times_normal ?? "")}× its usual trading, mostly ${m.side === "buy" ? "buying" : "selling"} <i>(${esc(placeName(m.chain))})</i>`
-  : `• <b>${esc(m.symbol)}</b> ${compact(m.amount_usd)} ${FLOW_WORD[m.side] ?? esc(m.side)} <i>(${esc(placeName(m.chain))})</i>`;
+  ? `${m.side === "up" ? "🟢" : "🔴"} <b>${esc(m.symbol)}</b> ${signedPct(m.detail?.price_change_pct ?? 0)} in ${m.detail?.hours === 1 ? "an hour" : "a day"} <i>(${esc(whereOf(m))})</i>`
+  : m.kind.endsWith("_spike") ? `• <b>${esc(m.symbol)}</b> ${esc(m.detail?.times_normal ?? "")}× its usual trading, mostly ${m.side === "buy" ? "buying" : "selling"} <i>(${esc(whereOf(m))})</i>`
+  : `• <b>${esc(m.symbol)}</b> ${compact(m.amount_usd)} ${FLOW_WORD[m.side] ?? esc(m.side)} <i>(${esc(whereOf(m))})</i>`;
 
 /** Tell people who want it about the new movements worth knowing, from every exchange and chain. */
 export async function notifyMovements(movements) {
   if (!movements.length || !config.telegram.botToken) return 0;
   const now = Date.now();
   const told = Object.fromEntries(Object.entries((await loadState("moves_told")) ?? {}).filter(([, at]) => now - at < DAY));
-  const top = worthTelling(movements, told, { now });
+  const top = await withHome(worthTelling(movements, told, { now }));
   if (!top.length) return 0;
   await saveState("moves_told", { ...told, ...Object.fromEntries(top.map((m) => [coinKey(m), now])) });
   const users = (await everyone()).filter((r) => r.device_id.startsWith("tg:") && prefsOf(r.settings).notify_whales);
@@ -224,8 +225,8 @@ Never send a key, password or recovery phrase in this chat. We will never ask fo
 
   async top() {
     const { exchange, onchain } = await performers("24h", 20);
-    const line = (t) => `• <b>${esc(t.symbol)}</b> ${signedPct(t.change_24h)} at ${usd(t.price_usd)}`;
-    const parts = [["Exchanges", exchange.slice(0, 5)], ...[...new Set(onchain.map((t) => t.chain))].map((c) => [placeName(c), onchain.filter((t) => t.chain === c).slice(0, 3)])].filter(([, rows]) => rows.length);
+    const line = (t) => `• <b>${esc(t.symbol)}</b> ${signedPct(t.change_24h)} at ${usd(t.price_usd)}${t.home_chain ? ` <i>(${esc(t.home_chain)})</i>` : ""}`;
+    const parts = [["Listed on exchanges", await withHome(exchange.slice(0, 5))], ...[...new Set(onchain.map((t) => t.chain))].map((c) => [placeName(c), onchain.filter((t) => t.chain === c).slice(0, 3)])].filter(([, rows]) => rows.length);
     if (!parts.length) return "No risers found right now. Try again in a few minutes.";
     return { text: `<b>Top performers, last 24 hours</b>\n\n${parts.map(([name, rows]) => `<b>${esc(name)}</b>\n${rows.map(line).join("\n")}`).join("\n\n")}\n\nA coin that rose a lot can fall just as fast.`, ...openApp("Choose coins", "/discover") };
   },

@@ -15,6 +15,7 @@ import { fetchTopPairs, MIN_POOL_LIQUIDITY_USD, rankAndFilter } from "./dexwatch
 import { collectOnce as collectWhaleFlows } from "./whalewatch.js";
 import { UNIVERSE, listedCoins } from "./bars.js";
 import { TRADES, openInterest } from "./venues.js";
+import { withHome } from "./homechain.js";
 import { priceMove, strongest } from "./movers.js";
 
 const BN = "https://data-api.binance.vision/api/v3";
@@ -510,5 +511,5 @@ export async function recentMovements({ kind, symbol, limit = 100 } = {}) {
   const ask = (k, n) => findRows("money_movements", { kind: k, ...(symbol ? { symbol } : {}) }, { order: "ts.desc", limit: n });
   const kinds = kind === "movers" ? MOVES : kind ? [kind] : ALL_KINDS;
   const lists = await Promise.all(kinds.map((k) => ask(k, kinds.length > 1 ? Math.ceil(limit / (k === "whale_transfer" ? 15 : 6)) : limit)));
-  return lists.flat().sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts)).slice(0, limit);
+  return withHome(lists.flat().sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts)).slice(0, limit));
 }

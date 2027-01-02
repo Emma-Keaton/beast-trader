@@ -89,4 +89,8 @@ export const STRATEGY_NAMES: Record<string, string> = {
   dip: "Buy the dip",
   surge: "Follow big money",
   onchain: "Rising on-chain coins",
+  arb_gap: "Price gaps between exchanges",
+  arb_carry: "Collect futures fees",
 };
+/** Strategies the AI wrote get their name from the report, and this one elsewhere. */
+export const strategyName = (id: string) => STRATEGY_NAMES[id] ?? "A strategy the AI wrote";

@@ -52,22 +52,19 @@ export function SignalChip({ signal }: { signal: Prediction["signal"] | string }
   return <span className={cx("chip", styles[signal] || styles.HOLD)}>{SIGNAL_WORDS[signal] || signal}</span>;
 }
 
-export function ChainBadge({ chain, source }: { chain?: string | null; source?: string }) {
-  if ((!chain || chain === "coingecko") && source === "dexscreener") {
-    return <span className="chip bg-violet-500/10 text-violet-600 dark:text-violet-300">On-chain</span>;
-  }
-  if (!chain || chain === "coingecko") {
-    return <span className="chip bg-sky-500/10 text-sky-600 dark:text-sky-300">On an exchange</span>;
-  }
-  if (chain === "solana") {
-    return (
-      <span className="chip bg-gradient-to-r from-[#9945FF]/20 to-[#14F195]/20 text-[#14F195]">Solana</span>
-    );
-  }
+/** One name per chain, everywhere in the app. */
+const CHAIN_NAMES: Record<string, string> = { bsc: "BNB Chain", bnb: "BNB Chain", avax: "Avalanche", polygon_pos: "Polygon" };
+export const chainName = (id: string) => CHAIN_NAMES[id] ?? id.split(/[-_ ]/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+
+/** The blockchain a coin is on. Listed coins also say they are bought on an exchange. */
+export function ChainBadge({ chain, source, home }: { chain?: string | null; source?: string; home?: string }) {
+  const listed = (!chain || chain === "coingecko" || chain === "binance" || chain === "cex") && source !== "dexscreener";
+  const name = listed ? home : chain && chain !== "coingecko" ? chainName(chain) : null;
   return (
-    <span className="chip bg-violet-500/10 text-violet-600 dark:text-plasma">
-      {chain.charAt(0).toUpperCase() + chain.slice(1)}
-    </span>
+    <>
+      {name && <span className={cx("chip", name === "Solana" ? "bg-gradient-to-r from-[#9945FF]/20 to-[#14F195]/20 text-teal-700 dark:text-[#14F195]" : "bg-violet-500/10 text-violet-700 dark:text-violet-300")}>{name}</span>}
+      {(listed || !name) && <span className="chip bg-sky-500/10 text-sky-700 dark:text-sky-300">{listed ? "On exchanges" : "On-chain"}</span>}
+    </>
   );
 }
 

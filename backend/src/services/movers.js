@@ -8,6 +8,14 @@ import { CHAIN_PROFILES } from "../ml/chains.js";
 
 export const isStable = (symbol) => /^(USD.*|.*USD|DAI|FRAX|EUR.*|TUSD|PAX|PAXG|XAUT|ERC20)$/.test(symbol);
 export const placeName = (chain) => (chain === "cex" ? "exchanges" : (CHAIN_PROFILES[chain]?.label ?? chain));
+const VENUE = { binance: "Binance", okx: "OKX", coinbase: "Coinbase", gate: "Gate.io", hyperliquid: "Hyperliquid" };
+/** The chain a coin is on, and the exchange when one was named: "Solana", "Bitcoin, on OKX". */
+export function whereOf(m) {
+  if (m.chain !== "cex") return placeName(m.chain);
+  const exchange = VENUE[m.source];
+  if (!m.home_chain) return exchange ? `on ${exchange}` : "on exchanges";
+  return exchange ? `${m.home_chain}, on ${exchange}` : m.home_chain;
+}
 
 const HOUR = 3600_000;
 const SAME_COIN_AGAIN = 6 * HOUR;

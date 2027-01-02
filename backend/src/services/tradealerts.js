@@ -29,14 +29,14 @@ async function alert(deviceId, text, extra) {
 export async function alertOrder(deviceId, o) {
   const title = OUTCOME[o?.status];
   if (!title) return;
-  const lines = [`<b>${title}</b>`, `${esc(o.side)} <b>${esc(o.symbol)}</b> · ${usd(o.notional_usd)} at ${usd(o.filled_price ?? o.limit_price)}`];
+  const lines = [`<b>${title}</b>`, o.venue === "arb" ? `Arbitrage on <b>${esc(o.symbol)}</b> · ${usd(o.notional_usd)}\n${esc(o.rationale)}` : `${esc(o.side)} <b>${esc(o.symbol)}</b> · ${usd(o.notional_usd)} at ${usd(o.filled_price ?? o.limit_price)}`];
   if (o.mode === "live" && o.status !== "filled_live" && o.note) lines.push(esc(o.note));
   await alert(deviceId, lines.join("\n"), openApp("See the trade", "/trades/open"));
 }
 
 export async function alertSettled(deviceId, o) {
   const icon = Number(o.pnl_usd) > 0 ? "🟢" : "🔴";
-  await alert(deviceId, `${icon} <b>${modeName(o)} trade result: ${signedUsd(o.pnl_usd)}</b>\n${esc(o.side)} ${esc(o.symbol)} · ${(o.pnl_pct * 100).toFixed(2)}% after fees`);
+  await alert(deviceId, `${icon} <b>${modeName(o)} trade result: ${signedUsd(o.pnl_usd)}</b>\n${o.venue === "arb" ? "Arbitrage on" : esc(o.side)} ${esc(o.symbol)} · ${(o.pnl_pct * 100).toFixed(2)}% after fees`);
 }
 
 /** An automatic sale that did not go through needs the user's attention. */

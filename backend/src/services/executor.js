@@ -169,6 +169,7 @@ export async function executeOrder(deviceId, plan, opts = {}) {
   if (!plan) return null;
 
   if (plan.mode === "live") {
+    if (plan.venue === "arb") return insertRow("orders", { device_id: deviceId, ...plan, status: "blocked", note: "arbitrage uses practice money only" });
     // Gate 3: deployment-level kill switch.
     if (!liveTradingEnabled()) {
       return insertRow("orders", {
@@ -371,6 +372,8 @@ export async function settleOrders(deviceId, pricesFn) {
     // Parked live orders have no fill and no position; there is nothing to mark.
     if (!String(o.status ?? "").startsWith("filled_")) continue;
     if (o.settled_at) continue;
+    // Followed by its own value, never by the coin's price.
+    if (o.venue === "arb") continue;
     // A real position ends with a real sale: `managePositions` on-chain and
     // `manageExchangePositions` on an exchange.
     if (o.mode === "live") continue;

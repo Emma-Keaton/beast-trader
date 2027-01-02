@@ -4,9 +4,12 @@ import { config } from "../config.js";
 import { esc, sendMessage } from "../core/telegramApi.js";
 import { blockedUsers } from "./access.js";
 import { runOnce } from "./poller.js";
-import { runAutoExecutor } from "./autoexec.js";
+import { copyArbitrage, runAutoExecutor } from "./autoexec.js";
+import { runArbitrage } from "./arbitrage.js";
 import { collectFlow } from "./marketflow.js";
 import { collectNewCoins } from "./newcoins.js";
+import { updateHomes } from "./homechain.js";
+import { listedCoins } from "./bars.js";
 import { pollSources } from "./signals/sources.js";
 import { notifyMovements, notifySignal, sendDailySummaries, setupBot } from "./telegram.js";
 import { syncSafety } from "./safety.js";
@@ -62,11 +65,12 @@ export const JOBS = {
   },
   flow: () => flow(["cex", "okx", "coinbase", "gate", "futures", "ethereum", "solana"]),
   dex: async () => {
-    const [moves, fresh] = await Promise.all([
+    const [moves, fresh, homes] = await Promise.all([
       flow(["dex", "movers"]),
       collectNewCoins().catch((err) => (console.warn("[new] failed:", err.message), { error: err.message })),
+      listedCoins().catch(() => ({})).then((prices) => updateHomes({ prices })).catch((err) => (console.warn("[homes] failed:", err.message), { error: err.message })),
     ]);
-    return { ...moves, new_coins: fresh };
+    return { ...moves, new_coins: fresh, home_chains: homes };
   },
   daily: sendDailySummaries,
   /** Sells at the stop, target or time limit: practice, on-chain and exchange. */
@@ -88,6 +92,13 @@ export const JOBS = {
     const r = picks.length ? await eachDevice((d) => runAutoExecutor(d, { picks }), { width: 6, devices: activeDevices, budgetMs: 150_000 }) : { devices: 0 };
     return { found: opened.length, picks: picks.length, ...r };
   },
+  /** Looks for arbitrage on every exchange, and copies what it finds at once. */
+  arbitrage: async () => {
+    await syncSafety();
+    const { opened, ended, view, problems } = await runArbitrage();
+    const copies = opened.length ? await eachDevice((d) => copyArbitrage(d, opened), { width: 6, devices: activeDevices, budgetMs: 40_000 }) : { devices: 0 };
+    return { opened: opened.length, ended, coins: view.gaps.coins, exchanges: view.gaps.exchanges, problems, ...copies };
+  },
   /** Rebuilds strategies from history and finished trades. */
   improve: async () => {
     const tips = await judgeTips().catch((err) => (console.warn("[improve] tips:", err.message), null));
@@ -102,7 +113,7 @@ const LEASE_MS = 330_000;
 const SHARED_LEASE = { autoexec: "strategies", improve: "strategies" };
 
 /** How often each job is expected, in minutes. The timetable itself is supabase/cron.sql. */
-const EVERY_MIN = { signals: 1, flow: 1, positions: 1, poll: 2, dex: 10, autoexec: 10, improve: 360, daily: 1440 };
+const EVERY_MIN = { signals: 1, flow: 1, positions: 1, arbitrage: 2, poll: 2, dex: 10, autoexec: 10, improve: 360, daily: 1440 };
 const FAILS_BEFORE_ALERT = 3;
 
 const pausedJobs = async () => (await loadState("jobs_paused")) ?? [];

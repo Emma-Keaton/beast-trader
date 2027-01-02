@@ -179,6 +179,7 @@ const JOB: Record<string, [name: string, does: string]> = {
   positions: ["Sell at stops and targets", "Closes practice and real trades"],
   signals: ["Read tips", "Checks the channels people follow"],
   flow: ["Watch big money", "Large trades and transfers"],
+  arbitrage: ["Look for arbitrage", "Compares exchanges and futures fees"],
   poll: ["Check followed coins", "Opinions on each person's coins"],
   dex: ["Scan on-chain coins", "Looks for unusual activity"],
   autoexec: ["Find and place trades", "The AI's own purchases"],

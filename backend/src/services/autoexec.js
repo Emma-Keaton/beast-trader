@@ -16,7 +16,7 @@ import { costOf } from "../ml/lab/record.js";
 import { STRATEGIES } from "../ml/lab/strategies.js";
 import { riskProfile } from "../ml/riskprofile.js";
 import { sizeFor } from "./evidence.js";
-import { followed, freshPicks } from "./lab.js";
+import { followed, freshPicks, standings } from "./lab.js";
 import { choiceOf } from "./performers.js";
 import { checkPrerequisites, liveReadiness } from "./gate.js";
 import { planOrder, executeOrder, riskOf } from "./executor.js";
@@ -83,7 +83,7 @@ export async function considerPick({ deviceId, pick, settings, snapshotFn = mark
   // Liquidity can leave between the pick and now, so it is checked again.
   if (profile.kind === "dex" && !(Number(snapshot.liquidity_usd) >= profile.minLiquidityUsd)) return { action: "skipped", reasons: ["too little money in the pool to sell again safely"] };
 
-  const strategy = STRATEGIES[pick.strategy];
+  const strategy = STRATEGIES[pick.strategy] ?? (await standings()).find((s) => s.id === pick.strategy) ?? { name: "AI strategy", plain: "" };
   const risk = riskProfile(Number.isFinite(settings?.risk_level) ? settings.risk_level : 50);
   const budget = Math.min(profile.maxNotionalUsd, risk.maxOrderUsd, settings?.max_order_usd ?? Infinity);
   const plan = planOrder(
@@ -155,6 +155,30 @@ export async function considerPick({ deviceId, pick, settings, snapshotFn = mark
   await alertOrder(deviceId, order);
   const placed = /^(filled|submitted)/.test(order.status);
   return { action: placed ? "traded" : "refused", reasons: placed ? [] : [order.note], order, side: plan.side, notional_usd: plan.notional_usd, liquidity_usd: snapshot.liquidity_usd, mode };
+}
+
+/**
+ * Copy one arbitrage trade into a practice account at the moment it was found.
+ * It can't be confirmed first: the prices would be gone.
+ */
+export async function copyArbitrage(deviceId, trades) {
+  const settings = (await getSettings(deviceId).catch(() => null)) ?? {};
+  if (settings.autopilot === false || settings.trading_mode === "live" || capabilities(settings).asksFirst) return 0;
+  const allowed = new Set((await followed(settings)).map((s) => s.id));
+  const risk = riskProfile(Number.isFinite(settings.risk_level) ? settings.risk_level : 50);
+  let copied = 0;
+  for (const t of trades.filter((x) => allowed.has(x.strategy))) {
+    const open = await findRows("orders", { device_id: deviceId, status: "filled_paper", mode: "paper" }, { limit: 100 });
+    if (open.length >= risk.maxOpenPositions || open.some((o) => o.lab_trade_id === t.id)) continue;
+    const budget = Math.min(profileFor("cex").maxNotionalUsd, risk.maxOrderUsd, settings.max_order_usd ?? Infinity);
+    const plan = planOrder({ symbol: t.symbol, chain: "cex", source: "arb", price_usd: 1 }, { signal: "LONG", reason: t.evidence.lines.join(" "), model: t.strategy, basis: "strategy" }, { ...settings, trading_mode: "paper", max_order_usd: budget });
+    if (!plan || plan.notional_usd < PRACTICE.minTrade) continue;
+    Object.assign(plan, { venue: "arb", token_mint: t.token_mint, stop_loss: null, take_profit: null, strategy: t.strategy, lab_trade_id: t.id, due_at: t.due_at });
+    const order = await executeOrder(deviceId, plan);
+    await alertOrder(deviceId, order);
+    if (order.status === "filled_paper") copied++;
+  }
+  return copied;
 }
 
 const orderChain = (pick) => (pick.chain === "cex" ? "binance" : pick.chain);
