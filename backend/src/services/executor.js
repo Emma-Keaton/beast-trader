@@ -3,6 +3,7 @@ import { config } from "../config.js";
 import { alertSettled } from "./tradealerts.js";
 import { sizePosition } from "../ml/sizing.js";
 import { checkPrerequisites } from "./gate.js";
+import { purchaseCap } from "./guard.js";
 import { placeOrder, tradingPair } from "./exchange.js";
 import { capabilities } from "./capabilities.js";
 import { chainBreaker } from "../ml/chains.js";
@@ -24,7 +25,7 @@ export { liveArbitrageEnabled, liveExitsEnabled, liveTradingEnabled };
  *
  * Live mode, once a device has passed the readiness checks:
  *   - CEX  : signed REST call using the device's encrypted exchange key.
- *   - DEX  : a swap from the user's trading wallet (`onchain/trade.js`).
+ *   - DEX  : a swap from the user's Beast wallet (`onchain/trade.js`).
  */
 
 // How long a filled paper order is held before it is marked to market.
@@ -174,8 +175,13 @@ export async function executeOrder(deviceId, plan, opts = {}) {
     const exchangeId = plan.exchange_id ?? settings.exchange_id ?? config.exchangeId;
 
     // A DEX token shares its ticker with unrelated coins on exchanges, so it only
-    // ever trades by contract address, from the trading wallet.
+    // ever trades by contract address, from the Beast wallet.
     const onchain = plan.venue === "dex";
+    // Made smaller to fit the person's money, never larger.
+    if (plan.side === "BUY") {
+      const { cap } = await purchaseCap(deviceId, settings, plan.venue, plan.chain);
+      if (cap !== null && plan.notional_usd > cap) plan = { ...plan, notional_usd: cap, qty: Number((cap / plan.limit_price).toFixed(8)) };
+    }
     // Selling what is held lowers the risk, so the exposure limits do not apply.
     const risk = plan.side === "SELL" ? {} : await liveRisk(deviceId);
 

@@ -18,7 +18,7 @@ export default function Home() {
   const [report, setReport] = useState<StrategyReport | null>(null);
   const [failed, setFailed] = useState(false);
   const [picks, setPicks] = useState<number | null>(null);
-  const { account, setAccount } = usePortfolio();
+  const { account, setAccount, load: reload } = usePortfolio();
 
   useEffect(() => {
     const load = () =>
@@ -49,7 +49,8 @@ export default function Home() {
       {mode && (
         <MoneyCard live={live} account={account} report={report} picks={picks}
           onAccount={(a) => { setAccount(a); void api.trades().then(setTrades).catch(() => {}); }}
-          onAutopilot={(on) => setReport((r) => r && { ...r, autopilot: on })} />
+          onAutopilot={(on) => setReport((r) => r && { ...r, autopilot: on })}
+          reload={async () => { await reload(); await api.trades().then(setTrades).catch(() => {}); }} />
       )}
 
       {mode && <FundsCard hideEmpty />}

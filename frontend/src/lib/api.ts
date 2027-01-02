@@ -391,6 +391,12 @@ export const api = {
   portfolio: () => request<Portfolio>("/api/portfolio"),
   funds: (fresh = false) => request<Funds>(`/api/funds${fresh ? "?fresh=1" : ""}`),
   arbitrageSetup: () => request<ArbitrageSetup>("/api/arbitrage/setup"),
+  arbitragePlan: (total: number) => request<ArbitragePlan>(`/api/arbitrage/plan?total=${total}`),
+  startArbitrage: (total_usd: number, agreed: ArbitragePlan) => request<{ started?: boolean; waiting?: boolean }>("/api/arbitrage/start", { method: "POST", body: JSON.stringify({ total_usd, agreed }) }),
+  stopArbitrage: (sell: boolean) => request<{ stopped: boolean; sold?: boolean; pnl_usd?: number; error?: string }>("/api/arbitrage/stop", { method: "POST", body: JSON.stringify({ sell }) }),
+  sellEverything: () => request<{ sold: { symbol: string; pnl_usd: number | null }[]; left: { symbol: string; why: string }[] }>("/api/sell-everything", { method: "POST", body: JSON.stringify({ confirm: true }) }),
+  /** Buy again after the pause that follows a big loss. */
+  goOn: () => request<{ ok: boolean }>("/api/go-on", { method: "POST", body: JSON.stringify({ confirm: true }) }),
   makeExchangeKey: (id: string) => request<{ public_key: string }>(`/api/exchanges/${encodeURIComponent(id)}/new-key`, { method: "POST" }),
   setPractice: (start_usd: number) => request<Portfolio>("/api/practice", { method: "PUT", body: JSON.stringify({ start_usd }) }),
   settings: () => request<DeviceSettings>("/api/settings"),
@@ -477,6 +483,10 @@ export const api = {
   /** A pass for the page that opens inside Phantom or MetaMask. A cap of 0 takes the allowance back. */
   startLink: (chain: string, cap_usd: number) => request<{ token: string; minutes: number }>("/api/wallet/link", { method: "POST", body: JSON.stringify({ chain, cap_usd }) }),
   unlinkWallet: (chain: string) => request<{ ok: boolean }>(`/api/wallet/link/${encodeURIComponent(chain)}`, { method: "DELETE" }),
+  /** The server asks the wallet service whether there is a backup email. */
+  walletBackup: (accessToken: string) => request<{ wallet: TradingWallet }>("/api/wallet/backup", { method: "POST", body: JSON.stringify({ accessToken }) }),
+  keysSaved: () => request<{ wallet: TradingWallet }>("/api/wallet/keys-saved", { method: "POST" }),
+  saveFunding: (f: Funding | { from: null }) => request<{ funding: Funding | null }>("/api/wallet/funding", { method: "PUT", body: JSON.stringify(f) }),
   disconnectWallet: () => request<{ wallet: TradingWallet; open_positions: number }>("/api/wallet/disconnect", { method: "POST" }),
   walletLimit: (daily_limit_usd: number) =>
     request<{ wallet: TradingWallet }>("/api/wallet/limit", { method: "PUT", body: JSON.stringify({ daily_limit_usd }) }),
@@ -508,6 +518,9 @@ export const api = {
   adminRealMoney: (name: RealMoneySwitch, on: boolean) => request(`/api/admin/real-money/${name}`, { method: "PUT", body: JSON.stringify({ on, confirm: on }) }),
   adminJob: (name: string, action: "run" | "pause" | "resume") => request(`/api/admin/jobs/${name}`, { method: "POST", body: JSON.stringify({ action }) }),
   adminUser: (id: string, action: string) => request(`/api/admin/users/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ action }) }),
+  adminFeeWallet: () => request<FeeWallet>("/api/admin/fee-wallet"),
+  adminCreateFeeWallet: () => request<FeeWallet>("/api/admin/fee-wallet", { method: "POST" }),
+  adminFeeLimit: (daily_usd: number) => request<FeeWallet>("/api/admin/fee-wallet", { method: "PUT", body: JSON.stringify({ daily_usd }) }),
   adminStrategy: (id: string, on: boolean) => request(`/api/admin/strategies/${id}`, { method: "PUT", body: JSON.stringify({ on }) }),
 };
 
@@ -536,7 +549,7 @@ export interface AdminOverview {
   real_money: Record<RealMoneySwitch, { on: boolean; locked: boolean }> & { at: string | null };
   wallets_enabled: boolean;
   safety: { halted: boolean; exitsHalted: boolean; reason: string; at: string | null; stops: { id: string; state: "closed" | "warning" | "open"; reason: string }[] };
-  users: { total: number; new_24h: number; live: number; blocked: number };
+  users: { total: number; new_24h: number; live: number; blocked: number; testers: number; max_testers: number };
   paper: AdminTotals;
   live: AdminTotals;
   jobs: AdminJob[];
@@ -549,6 +562,9 @@ export interface AdminUser {
   mode: "paper" | "live";
   autopilot: boolean;
   blocked: string | null;
+  /** May use real money. */
+  tester: boolean;
+  admin: boolean;
   exchanges: string[];
   wallet: boolean;
   open_paper: number;
@@ -676,6 +692,7 @@ export interface Portfolio {
   unpriced: number;
   /** Real money only: accounts that could not be read, so are not in the total. */
   unread?: string[];
+  guard?: Guard;
   /** The practice balances to choose from. */
   limits: { min: number; max: number } | null;
 }
@@ -708,7 +725,7 @@ export interface Order {
   created_at: string;
 }
 
-/** A network the trading wallet can trade on. */
+/** A network the Beast wallet can trade on. */
 export interface WalletChain {
   key: string;
   label: string;
@@ -720,6 +737,8 @@ export interface WalletChain {
   minNative: number;
   usdc: string;
   usdcDecimals: number;
+  usdt: string;
+  usdtDecimals: number;
   /** Web address of a transaction, without its id. */
   tx: string;
 }
@@ -729,9 +748,26 @@ export interface TradingWallet {
   solana: string | null;
   evm: string | null;
   daily_limit_usd: number;
+  /** A backup email exists, so losing Telegram does not mean losing the wallet. */
+  backup: boolean;
+  /** They said they saved their private keys. */
+  keys_saved: boolean;
+  /** Where they are in adding money. */
+  funding: Funding | null;
 }
 
+export interface Funding { from: "exchange" | "wallet" | "none"; step: number; exchange: string | null; chain: string | null }
+
 export interface WalletView extends TradingWallet {
+  /** May use real money while it is open to testers only. */
+  invited: boolean;
+  /** What it takes to start, and more on Ethereum. */
+  start_usd: number;
+  start_usd_ethereum: number;
+  /** Networks where Beast pays a new person's first network fee. */
+  fees_paid_on: string[];
+  /** Networks where the money is there but the first fee is not, and networks that are ready. */
+  care: { waiting: string[]; ready: string[] };
   enabled: boolean;
   appId: string;
   signerId: string;
@@ -761,7 +797,7 @@ export interface LinkedWallet {
   usable_usd: number | null;
 }
 
-/** One account the person connected: an exchange, the trading wallet on one chain, or a linked wallet. */
+/** One account the person connected: an exchange, the Beast wallet on one chain, or a linked wallet. */
 export interface FundSource {
   id: string;
   kind: "exchange" | "wallet" | "linked";
@@ -792,17 +828,43 @@ export interface ArbitrageSetup {
   stopped: { at: string; reason: string } | null;
   enough_usd: number;
   exchanges: { id: string; label: string; connected: boolean; ok: boolean | null; usdt: number | null; coins: { symbol: string; value_usd: number }[] }[];
-  steps: Record<"exchanges" | "dollars" | "coins" | "automatic" | "proven", boolean>;
+  steps: Record<"exchanges" | "dollars" | "automatic" | "proven", boolean>;
+  invited: boolean;
+  waiting: { total_usd: number; at: string } | null;
+  started: { symbol: string; home: string; away: string; total_usd: number; paid_usd: number; started_at: string } | null;
+  /** How much a person can start with. */
+  total: { min: number; max: number; suggested: number };
   ready: boolean;
   /** Coins whose price gaps came up most, and where the coin would have to be. */
   usual: { symbol: string; sell: string; sell_name: string; buy_names: string[]; times: number }[];
   days: number;
 }
 
+/** What Start would do. `problem` says why it can't. */
+export interface ArbitragePlan { problem?: string; symbol?: string; home?: string; away?: string; home_name?: string; away_name?: string; times?: number; total_usd?: number; buy_usd?: number }
+
+/** The limits that protect real money. */
+export interface Guard { approved: boolean; paused: { at: string; lost_usd: number; share: number } | null; start_usd: number; enough: boolean | null; per_trade_usd: number | null }
+
+export interface FeeWallet {
+  enabled: boolean;
+  created: boolean;
+  evm?: string;
+  solana?: string;
+  daily_usd?: number;
+  daily?: { min: number; max: number };
+  month_cap_usd?: number;
+  today_usd?: number;
+  month_usd?: number;
+  chains?: { chain: string; label: string; native: number | null; symbol: string; usd: number | null; fee: number; fee_usd: number | null; fees_left: number | null }[];
+  payments?: { user: string; chain: string; native: number; symbol: string; usd: number; status: string; at: string; hash: string | null }[];
+}
+
 export interface ChainBalance {
   chain: string;
   /** Null when the network could not be read. */
   usdc: number | null;
+  usdt: number | null;
   native: number | null;
   ready: boolean;
 }

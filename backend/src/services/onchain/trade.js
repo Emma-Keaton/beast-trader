@@ -34,7 +34,7 @@ export function coinIssue(plan) {
   const c = chainOf(plan.chain);
   if (!c) return `${plan.chain} is not a supported trading chain`;
   if (!isTokenAddress(plan.chain, plan.token_mint)) return "this coin has no contract address, so it cannot be traded safely";
-  if (sameAddress(plan.chain, plan.token_mint, c.usdc)) return "USDC is what trades are paid with";
+  if (sameAddress(plan.chain, plan.token_mint, c.usdc) || sameAddress(plan.chain, plan.token_mint, c.usdt)) return "USDC and USDT are what trades are paid with";
   return null;
 }
 
@@ -43,7 +43,7 @@ export function onchainProblem(plan, settings) {
   if (config.network !== "mainnet") return "on-chain trading only works on the main network";
   const issue = coinIssue(plan);
   if (issue) return issue;
-  if (!walletFor(settings, plan.chain)) return "set up your trading wallet to trade on-chain coins";
+  if (!walletFor(settings, plan.chain)) return "set up your Beast wallet to trade on-chain coins";
   return null;
 }
 
@@ -53,7 +53,7 @@ export const sameCoin = (o, plan) => o.side === "BUY" && o.chain === plan.chain 
 export async function skipReason(deviceId, plan) {
   if (plan.venue !== "dex") return null;
   const mine = (await liveOrders({ device_id: deviceId })).filter((o) => sameCoin(o, plan));
-  if (plan.side === "SELL") return mine.some((o) => o.status === "filled_live") ? null : "your trading wallet does not hold this coin, so there is nothing to sell";
+  if (plan.side === "SELL") return mine.some((o) => o.status === "filled_live") ? null : "your Beast wallet does not hold this coin, so there is nothing to sell";
   return mine.some((o) => [...HOLDING, ...PENDING].includes(o.status)) ? "you already hold this coin" : null;
 }
 
@@ -129,10 +129,10 @@ export async function closePosition(position, why) {
   let r;
   try {
     const wallet = walletFor(await getSettings(o.device_id), o.chain);
-    if (!wallet) return await release("could not sell: the trading wallet is disconnected");
+    if (!wallet) return await release("could not sell: the Beast wallet is disconnected");
     const have = await tokenBalance(o.chain, o.token_mint, wallet.address);
     const want = BigInt(o.qty_raw);
-    if (have === 0n) return await save(o, { status: "closed_outside", settled_at: new Date().toISOString(), note: "this coin is no longer in the trading wallet, so the result is unknown" });
+    if (have === 0n) return await save(o, { status: "closed_outside", settled_at: new Date().toISOString(), note: "this coin is no longer in the Beast wallet, so the result is unknown" });
     // The key changes per attempt, or a retry would replay the last failure.
     r = await swap({ wallet, chain: o.chain, side: "SELL", token: o.token_mint, amount: have < want ? have : want, key: `${o.id}-${Date.parse(o.closing_at)}` });
   } catch (err) {

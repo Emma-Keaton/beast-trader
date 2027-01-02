@@ -113,7 +113,7 @@ export default function Exchanges() {
                       )}
                     </div>
                   )}
-                  {(!made(v) || half) && ([["apiKey", "API key"], ...(made(v) ? [] : [["apiSecret", "API secret"]]), ...(v.needsPassphrase ? [["passphrase", "Passphrase"]] : [])] as [keyof Keys, string][]).map(([k, label]) => (
+                  {(!made(v) || half) && ([["apiKey", "Connection code (API key)"], ...(made(v) ? [] : [["apiSecret", "Secret code (API secret)"]]), ...(v.needsPassphrase ? [["passphrase", "Passphrase"]] : [])] as [keyof Keys, string][]).map(([k, label]) => (
                     <div key={k}>
                       <label htmlFor={`${v.id}-${k}`} className="field-label">{label}</label>
                       <input id={`${v.id}-${k}`} type="password" autoComplete="off" spellCheck={false} className="input" value={keys[k]} onChange={(e) => setKeys({ ...keys, [k]: e.target.value })} />

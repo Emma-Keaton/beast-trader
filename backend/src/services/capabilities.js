@@ -5,7 +5,7 @@
  *   trade_authority Who decides?       auto | approve
  *
  * Which key signs is not a setting: it follows from the coin. Exchange coins use
- * the exchange key, on-chain coins use the trading wallet, and the trade gate
+ * the exchange key, on-chain coins use the Beast wallet, and the trade gate
  * checks that the one an order needs is connected.
  *
  * Unknown values fail closed. A settings row written by an older version, or
@@ -47,5 +47,5 @@ export function describeCapabilities({ trading_mode, trade_authority, asksFirst 
   }
   return trade_authority === "approve"
     ? "The app decides what to trade and when. You confirm each order before it is sent."
-    : "The app places real orders on its own, through the exchange or trading wallet you connected.";
+    : "The app places real orders on its own, through the exchange or Beast wallet you connected.";
 }

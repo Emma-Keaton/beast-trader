@@ -47,6 +47,7 @@ select cron.schedule('beast-autoexec', '7-59/10 * * * *',     $$select beast_pri
 select cron.schedule('beast-daily',    '0 8 * * *',           $$select beast_private.run_job('daily')$$);
 select cron.schedule('beast-improve',  '17 */6 * * *',        $$select beast_private.run_job('improve')$$);
 
+select cron.schedule('beast-wallets',  '*/2 * * * *',        $$select beast_private.run_job('wallets')$$);
 select cron.schedule('beast-ideas',    '30 21 * * *',         $$select beast_private.run_job('ideas')$$);
 
 -- The free plan holds 500 MB. Pool payloads are by far the largest rows, so they

@@ -92,7 +92,7 @@ Tap the button below to open the app. Paste or forward any trading signal and I'
 /auto on|off – trade clear signals automatically
 /mode – practice or live
 /status – safety and settings
-/wallet – set up a trading wallet or exchange
+/wallet – set up a Beast wallet or exchange
 /daily – your last 24 hours
 /alerts – choose which messages I send`;
 
@@ -178,7 +178,7 @@ const COMMANDS = {
   wallet: async () => ({
     text: `<b>Connect an account</b>
 
-<b>For on-chain coins:</b> a trading wallet. The app walks you through it:
+<b>For on-chain coins:</b> a Beast wallet. The app walks you through it:
 1. Create it (about a minute, no app to install)
 2. Send it a little USDC from Phantom, MetaMask or an exchange
 3. Give Beast Trader permission to swap, and nothing else

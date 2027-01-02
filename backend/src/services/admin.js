@@ -2,7 +2,7 @@
 import { config, productionProblems } from "../config.js";
 import { clientHealth } from "../core/http.js";
 import { everyRow, findRows, verifySupabase } from "../store.js";
-import { blockedUsers } from "./access.js";
+import { MAX_TESTERS, blockedUsers, isAdmin, testers } from "./access.js";
 import { capabilities } from "./capabilities.js";
 import { switchState } from "./switches.js";
 import { jobReport } from "./jobs.js";
@@ -32,7 +32,7 @@ export async function overview(now = Date.now()) {
     real_money: switchState(),
     wallets_enabled: walletEnabled(),
     safety: { ...safety, stops: stops() },
-    users: { total: rows.length, new_24h: rows.filter((r) => now - Date.parse(r.created_at) < DAY).length, live: rows.filter((r) => r.settings?.trading_mode === "live").length, blocked: Object.keys(blocked).length },
+    users: { total: rows.length, new_24h: rows.filter((r) => now - Date.parse(r.created_at) < DAY).length, live: rows.filter((r) => r.settings?.trading_mode === "live").length, blocked: Object.keys(blocked).length, testers: Object.keys(await testers()).length, max_testers: MAX_TESTERS },
     paper: part("paper"),
     live: part("live"),
     jobs,
@@ -42,14 +42,14 @@ export async function overview(now = Date.now()) {
 }
 
 export async function users() {
-  const [rows, blocked, open] = await Promise.all([allUsers(), blockedUsers(), openTrades()]);
+  const [rows, blocked, open, invited] = await Promise.all([allUsers(), blockedUsers(), openTrades(), testers()]);
   const held = Map.groupBy(open, (o) => o.device_id);
   return rows
     .map(({ device_id: id, settings, created_at }) => {
       const caps = capabilities(settings ?? {});
       const mine = held.get(id) ?? [];
       return {
-        id, joined: created_at, mode: caps.trading_mode, authority: caps.trade_authority, autopilot: settings?.autopilot !== false, blocked: blocked[id] ?? null,
+        id, joined: created_at, mode: caps.trading_mode, authority: caps.trade_authority, autopilot: settings?.autopilot !== false, blocked: blocked[id] ?? null, tester: isAdmin(id) || Object.hasOwn(invited, id), admin: isAdmin(id),
         exchanges: Object.keys(settings?.exchanges ?? {}), wallet: walletConnected(settings), open_paper: mine.filter((o) => o.mode !== "live").length, open_live: mine.filter((o) => o.mode === "live").length,
       };
     })

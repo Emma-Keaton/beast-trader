@@ -25,6 +25,12 @@ async function alert(deviceId, text, extra) {
   }
 }
 
+/** About the person's own money, so it is sent even when trade messages are switched off. `text` is ready-made HTML. */
+export async function notice(deviceId, text, label = "Open Beast Trader", path = "/") {
+  if (!String(deviceId).startsWith("tg:")) return;
+  await sendMessage(deviceId.slice(3), text, openApp(label, path)).catch((err) => console.warn("[alerts] not sent:", err.message));
+}
+
 /** Refused orders are left out: the same refusal can repeat every few minutes. */
 export async function alertOrder(deviceId, o) {
   const title = OUTCOME[o?.status];

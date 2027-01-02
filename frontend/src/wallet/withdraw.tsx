@@ -15,7 +15,8 @@ import { ConfirmModal } from "../components/ui";
 import { Help } from "../components/Guide";
 import { shortAddr } from "../lib/format";
 
-type Request = { chain: WalletChain; coin: "usdc" | "native"; to: string; raw: bigint; memo: string };
+type Coin = "usdc" | "usdt" | "native";
+type Request = { chain: WalletChain; coin: Coin; to: string; raw: bigint; memo: string };
 
 /** Only the wallet's owner can approve this. The server's permission does not cover it. */
 export function useWithdraw(solanaAddress: string, evmAddress: string) {
@@ -35,11 +36,11 @@ export function useWithdraw(solanaAddress: string, evmAddress: string) {
     if (memo) list.push(getAddMemoInstruction({ memo }));
     if (coin === "native") list.push(getTransferSolInstruction({ source: owner, destination, amount: raw }));
     else {
-      const mint = address(chain.usdc);
+      const mint = address(chain[coin]);
       const pda = async (o: typeof destination) => (await findAssociatedTokenPda({ owner: o, mint, tokenProgram: TOKEN_PROGRAM_ADDRESS }))[0];
       const [source, target] = await Promise.all([pda(owner.address), pda(destination)]);
       list.push(await getCreateAssociatedTokenIdempotentInstructionAsync({ payer: owner, owner: destination, mint }));
-      list.push(getTransferCheckedInstruction({ source, mint, destination: target, authority: owner, amount: raw, decimals: chain.usdcDecimals }));
+      list.push(getTransferCheckedInstruction({ source, mint, destination: target, authority: owner, amount: raw, decimals: coin === "usdt" ? chain.usdtDecimals : chain.usdcDecimals }));
     }
     const lifetime = { blockhash: ready.blockhash as Blockhash, lastValidBlockHeight: BigInt(ready.lastValidBlockHeight) };
     const message = pipe(
@@ -60,7 +61,7 @@ export function useWithdraw(solanaAddress: string, evmAddress: string) {
     const tx =
       coin === "native"
         ? { to: to as Address, value: raw }
-        : { to: chain.usdc as Address, value: 0n, data: encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [to as Address, raw] }) };
+        : { to: chain[coin] as Address, value: 0n, data: encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [to as Address, raw] }) };
     return (await sendTransaction({ ...tx, chainId: chain.id! }, { address: evmAddress })).hash;
   }
 
@@ -72,7 +73,7 @@ const floor6 = (n: number) => String(Math.max(0, Math.floor(n * 1e6) / 1e6));
 export function WithdrawForm({ chains, balances, solana, evm, onDone }: { chains: WalletChain[]; balances: ChainBalance[]; solana: string; evm: string; onDone: () => void }) {
   const withdraw = useWithdraw(solana, evm);
   const [key, setKey] = useState(() => balances.find((b) => (b.usdc ?? 0) > 0)?.chain ?? chains[0].key);
-  const [coin, setCoin] = useState<"usdc" | "native">("usdc");
+  const [coin, setCoin] = useState<Coin>("usdc");
   const [to, setTo] = useState("");
   const [amount, setAmount] = useState("");
   const [memo, setMemo] = useState("");
@@ -83,27 +84,27 @@ export function WithdrawForm({ chains, balances, solana, evm, onDone }: { chains
 
   const chain = chains.find((c) => c.key === key) ?? chains[0];
   const held = balances.find((b) => b.chain === key);
-  const have = coin === "usdc" ? held?.usdc : held?.native;
+  const have = held?.[coin];
   // Sending the last of the fee coin would leave nothing to pay the fee with.
-  const max = have == null ? null : coin === "usdc" ? have : Math.max(0, have - chain.minNative);
-  const name = coin === "usdc" ? "USDC" : chain.native;
+  const max = have == null ? null : coin !== "native" ? have : Math.max(0, have - chain.minNative);
+  const name = coin === "native" ? chain.native : coin.toUpperCase();
   const own = chain.kind === "solana" ? solana : evm;
 
   function problem() {
     const valid = chain.kind === "solana" ? isSolana(to) : isEvm(to) && to !== zeroAddress;
     if (!valid) return `That is not a valid ${chain.label} address.`;
-    if (to.toLowerCase() === own.toLowerCase()) return "That is this trading wallet's own address.";
-    if (to.toLowerCase() === chain.usdc.toLowerCase()) return "That is the USDC contract, not a wallet. Money sent there is lost.";
+    if (to.toLowerCase() === own.toLowerCase()) return "That is this wallet's own address.";
+    if ([chain.usdc, chain.usdt].some((x) => x.toLowerCase() === to.toLowerCase())) return "That is a coin's contract, not a wallet. Money sent there is lost.";
     if (!/^\d+(\.\d+)?$/.test(amount) || !(Number(amount) > 0)) return "Enter an amount.";
     if (max == null) return `The ${chain.label} balance could not be read. Try again in a moment.`;
-    if (Number(amount) > max) return coin === "native" ? `You can send up to ${floor6(max)} ${name}, which leaves enough for the fee.` : `You have ${floor6(max)} USDC on ${chain.label}.`;
+    if (Number(amount) > max) return coin === "native" ? `You can send up to ${floor6(max)} ${name}, which leaves enough for the fee.` : `You have ${floor6(max)} ${name} on ${chain.label}.`;
     return "";
   }
 
   async function send() {
     setBusy(true);
     try {
-      const decimals = coin === "usdc" ? chain.usdcDecimals : chain.kind === "solana" ? 9 : 18;
+      const decimals = coin === "usdc" ? chain.usdcDecimals : coin === "usdt" ? chain.usdtDecimals : chain.kind === "solana" ? 9 : 18;
       const hash = await withdraw({ chain, coin, to, raw: parseUnits(amount, decimals), memo: memo.trim() });
       setSent(chain.tx + hash);
       setAmount("");
@@ -128,8 +129,9 @@ export function WithdrawForm({ chains, balances, solana, evm, onDone }: { chains
         </div>
         <div>
           <label htmlFor="w-coin" className="field-label">Coin</label>
-          <select id="w-coin" className="input" value={coin} onChange={(e) => { setCoin(e.target.value as "usdc" | "native"); setAmount(""); }}>
+          <select id="w-coin" className="input" value={coin} onChange={(e) => { setCoin(e.target.value as Coin); setAmount(""); }}>
             <option value="usdc">USDC</option>
+            <option value="usdt">USDT</option>
             <option value="native">{chain.native}</option>
           </select>
         </div>
@@ -164,6 +166,7 @@ export function WithdrawForm({ chains, balances, solana, evm, onDone }: { chains
             <p>On <strong>{chain.label}</strong>, to:</p>
             <p className="break-all rounded-control border border-white/10 p-3 font-mono text-xs">{to}</p>
             <p>Check that {shortAddr(to)} accepts {name} on {chain.label}. A transfer cannot be undone.</p>
+            <p><strong>First time to this address?</strong> Send a small amount, wait until it arrives, then send the rest.</p>
           </>
         }
         confirmLabel="Send it"

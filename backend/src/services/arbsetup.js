@@ -1,13 +1,14 @@
-/** What someone still has to do before arbitrage with real money can start, and which coins it would need. */
+/** What someone still has to do before arbitrage with real money can start, and how it is going once it did. */
 import { findRows, getSettings } from "../store.js";
+import { isTester } from "./access.js";
 import { ARB_EXCHANGES, venueName } from "./arbitrage.js";
 import { capabilities } from "./capabilities.js";
 import { liveArbitrageEnabled } from "./executor.js";
 import { funds } from "./funds.js";
 import { standings } from "./lab.js";
 
-/** Below about this on either side, a trade is refused or not worth its fees. */
-export const ENOUGH_USD = 20;
+/** What each of the two exchanges needs in USDT, for the smallest amount a person can start with. */
+export const ENOUGH_USD = 25;
 const MONTH = 30 * 86_400_000;
 
 /** Coins whose gaps came up most, with the exchange that paid more. That is where the coin has to be. */
@@ -41,15 +42,13 @@ export async function arbitrageSetup(deviceId, { fundsOf = funds } = {}) {
   });
   const ready = exchanges.filter((e) => e.ok);
   const connected = exchanges.filter((e) => e.connected).map((e) => e.id);
-  // Dollars on one exchange and a coin on another, or there is nothing to trade between.
-  const dollars = ready.filter((e) => e.usdt >= ENOUGH_USD);
-  const coins = ready.filter((e) => e.coins.length && (!dollars.length || dollars.some((d) => d.id !== e.id)));
+  const { symbol, home, away, total_usd, paid_usd, started_at } = settings.arb ?? {};
   const caps = capabilities(settings);
   const live = settings.trading_mode === "live";
   const steps = {
     exchanges: ready.length >= 2,
-    dollars: dollars.length > 0,
-    coins: coins.length > 0,
+    // Beast buys the coin itself, so dollars on both sides are all it needs.
+    dollars: Boolean(settings.arb) || ready.filter((e) => e.usdt >= ENOUGH_USD).length >= 2,
     automatic: live && caps.isAutonomous,
     proven: board.find((s) => s.id === "arb_gap")?.level === "proven",
   };
@@ -58,6 +57,10 @@ export async function arbitrageSetup(deviceId, { fundsOf = funds } = {}) {
     on: settings.real_arbitrage === true,
     stopped: settings.real_arbitrage_stopped ?? null,
     live,
+    invited: await isTester(deviceId),
+    /** Tapped Start before it was ready, and is told when it is. */
+    waiting: settings.arb_waiting ?? null,
+    started: settings.arb ? { symbol, home: venueName(home), away: venueName(away), total_usd, paid_usd, started_at } : null,
     enough_usd: ENOUGH_USD,
     exchanges,
     steps,

@@ -3,10 +3,10 @@
  *
  * Wallets like these never let an app sign by itself. What they do allow is a
  * spending allowance: the person signs once, and the chain then lets their
- * trading wallet draw USDC from it, up to an amount they chose. The money stays
+ * Beast wallet draw USDC from it, up to an amount they chose. The money stays
  * where it is until a trade needs it.
  *
- * Nobody has to prove they own the wallet: an allowance for this trading wallet
+ * Nobody has to prove they own the wallet: an allowance for this Beast wallet
  * can only exist because the owner signed it.
  */
 import { decryptSecret, editSettings, encryptSecret, getSettings } from "../../store.js";
@@ -34,7 +34,7 @@ export async function startLink(deviceId, { chain, cap_usd }) {
   const removing = cap_usd === 0;
   if (!removing && !(typeof cap_usd === "number" && cap_usd >= CAP.min && cap_usd <= CAP.max)) return { status: 400, error: `Choose an amount from $${CAP.min} to $${CAP.max.toLocaleString("en-US")}.` };
   const spender = walletFor(settings, chain)?.address;
-  if (!spender) return { status: 409, error: "Create and connect your trading wallet first. Your own wallet is linked to it." };
+  if (!spender) return { status: 409, error: "Create and connect your Beast wallet first. Your own wallet is linked to it." };
   if (removing && !linkedOn(settings, chain)) return { status: 404, error: "No wallet is linked on that network." };
   // Encrypted, because it travels in a web address and names the account.
   const pass = { device: deviceId, chain, cap: cap_usd, spender, until: Date.now() + LINK_MINUTES * 60_000 };
@@ -51,7 +51,7 @@ function readPass(token) {
 }
 const EXPIRED = { status: 401, error: "This link has run out. Go back to Beast Trader and start again." };
 
-/** What `owner` has on this chain, and how much of it the trading wallet may draw. In base units. */
+/** What `owner` has on this chain, and how much of it the Beast wallet may draw. In base units. */
 export async function readAllowance(chain, owner, spender) {
   const c = CHAINS[chain];
   if (c.kind === "evm") {
@@ -73,7 +73,7 @@ export async function prepareLink(token, owner) {
   const about = { chain: { key: t.chain, label: c.label, kind: c.kind, id: c.id ?? null, native: c.native, nativeDecimals: c.nativeDecimals, usdc: c.usdc, usdcDecimals: c.usdcDecimals, rpc: c.rpc[0], tx: c.tx }, spender: t.spender, cap_usd: t.cap };
   if (owner === undefined) return about;
   if (!validAddress(t.chain, owner)) return { status: 400, error: `That wallet has no ${c.label} address. Switch it to ${c.label} and try again.` };
-  if (sameAddress(t.chain, owner, t.spender)) return { status: 400, error: "That is your trading wallet itself. Connect the wallet where you keep your money." };
+  if (sameAddress(t.chain, owner, t.spender)) return { status: 400, error: "That is your Beast wallet itself. Connect the wallet where you keep your money." };
   const [mine, gas, own, opened, latest] = await Promise.all([
     readAllowance(t.chain, owner, t.spender),
     nativeBalance(t.chain, t.spender),
@@ -81,7 +81,7 @@ export async function prepareLink(token, owner) {
     c.kind === "solana" ? rpc("solana", "getAccountInfo", [tokenAccount(t.spender, c.usdc), { encoding: "jsonParsed", commitment: "confirmed" }]).then((r) => Boolean(r?.value)) : true,
     c.kind === "solana" ? rpc("solana", "getLatestBlockhash", [{ commitment: "confirmed" }]) : null,
   ]);
-  // The trading wallet pays the network's fees, so the same visit tops it up when it is low.
+  // The Beast wallet pays the network's fees, so the same visit tops it up when it is low.
   const low = t.cap > 0 && fromRaw(gas, c.nativeDecimals) < c.minNative * 2;
   const fees = low ? toRaw(c.minNative * 3, c.nativeDecimals) - gas : 0n;
   return {
@@ -103,7 +103,7 @@ export async function confirmLink(token, owner) {
   const t = readPass(token);
   if (!t) return EXPIRED;
   if (!validAddress(t.chain, owner)) return { status: 400, error: "That is not a wallet address on this network." };
-  if (sameAddress(t.chain, owner, t.spender)) return { status: 400, error: "That is your trading wallet itself." };
+  if (sameAddress(t.chain, owner, t.spender)) return { status: 400, error: "That is your Beast wallet itself." };
   const now = await readAllowance(t.chain, owner, t.spender);
   const removing = t.cap === 0;
   if (removing ? now.allowed > 0n : now.allowed === 0n) return { done: false };
@@ -114,7 +114,7 @@ export async function confirmLink(token, owner) {
     const rest = (s.linked_wallets ?? []).filter((l) => l.chain !== t.chain);
     return { ...s, linked_wallets: removing ? rest : [...rest, { chain: t.chain, address: owner, spender: t.spender, cap_usd: t.cap, linked_at: new Date().toISOString() }] };
   });
-  if (changed) return { status: 409, error: "Your trading wallet changed in the meantime. Start again in Beast Trader." };
+  if (changed) return { status: 409, error: "Your Beast wallet changed in the meantime. Start again in Beast Trader." };
   return { done: true };
 }
 
@@ -126,7 +126,7 @@ const u64 = (n) => {
   b.writeBigUInt64LE(n);
   return b;
 };
-/** One instruction: move USDC from the linked wallet into the trading wallet, signed by the trading wallet. */
+/** One instruction: move USDC from the linked wallet into the Beast wallet, signed by the Beast wallet. */
 export function drawTransaction({ owner, wallet, amount, blockhash }) {
   const { usdc, usdcDecimals } = CHAINS.solana;
   const keys = [wallet, tokenAccount(owner, usdc), tokenAccount(wallet, usdc), usdc, TOKEN_PROGRAM];
@@ -154,7 +154,7 @@ export async function topUp({ settings, chain, amount, key, waitMs }) {
     const left = fromRaw(usable, c.usdcDecimals).toFixed(2);
     return balance < lacking ? `not enough USDC on ${c.label}: your linked wallet has $${fromRaw(balance, c.usdcDecimals).toFixed(2)}` : allowed > 0n ? `the amount you allowed from your linked wallet is nearly used up: $${left} is left` : "the amount you allowed from your linked wallet is used up, or you removed it. Link the wallet again to go on";
   }
-  if (fromRaw(await nativeBalance(chain, wallet.address), c.nativeDecimals) < c.minNative) return `add about ${c.minNative * 3} ${c.native} on ${c.label} to the trading wallet to pay network fees`;
+  if (fromRaw(await nativeBalance(chain, wallet.address), c.nativeDecimals) < c.minNative) return `add about ${c.minNative * 3} ${c.native} on ${c.label} to the Beast wallet to pay network fees`;
   let hash;
   if (c.kind === "evm") hash = await sendEvm(wallet.id, chain, { to: c.usdc, data: transferFromData(link.address, wallet.address, lacking) }, `${key}-draw`);
   else {
@@ -164,7 +164,7 @@ export async function topUp({ settings, chain, amount, key, waitMs }) {
     await rpc("solana", "sendTransaction", [signed, { encoding: "base64", preflightCommitment: "confirmed" }]);
   }
   const r = await waitForTx(chain, hash, wallet.address, { timeoutMs: waitMs });
-  if (!r) return "the money from your linked wallet has not arrived yet, so nothing was bought. It will be in your trading wallet shortly";
+  if (!r) return "the money from your linked wallet has not arrived yet, so nothing was bought. It will be in your Beast wallet shortly";
   return r.ok && r.received(c.usdc) >= lacking ? null : "the network refused to move money from your linked wallet; nothing was bought";
 }
 

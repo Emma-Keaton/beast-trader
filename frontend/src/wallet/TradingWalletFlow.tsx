@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Check, ChevronDown, RefreshCw } from "lucide-react";
-import { PrivyProvider, useCreateWallet, useExportWallet, usePrivy, useSigners, type PrivyClientConfig } from "@privy-io/react-auth";
+import { PrivyProvider, useCreateWallet, useExportWallet, useLinkAccount, useLogin, useMfaEnrollment, usePrivy, useSigners, type PrivyClientConfig } from "@privy-io/react-auth";
 import { useCreateWallet as useCreateSolana, useExportWallet as useExportSolana } from "@privy-io/react-auth/solana";
 import { arbitrum, avalanche, base, bsc, mainnet, polygon } from "viem/chains";
 import { api, type ChainBalance, type Order, type WalletView } from "../lib/api";
@@ -9,18 +9,20 @@ import { fmtUsd, tradeFailed, tradeStatus } from "../lib/format";
 import { useToast } from "../components/Toast";
 import { Help, type Topic } from "../components/Guide";
 import { Card, ConfirmModal, cx } from "../components/ui";
-import { CopyAddress, FundingGuide } from "./funding";
-import { LinkWallet } from "./linking";
+import { AddMoney, startFor } from "./funding";
 import { WithdrawForm } from "./withdraw";
 
 const CONFIG: PrivyClientConfig = {
-  // The same account people already use for the app, so there is no code to wait for.
-  loginMethods: ["telegram"],
-  appearance: { theme: "dark", accentColor: "#14b8a6", landingHeader: "Your trading wallet" },
+  // Telegram is the account people already use here. Email is only the way back in when that is lost.
+  loginMethods: ["telegram", "email"],
+  appearance: { theme: "dark", accentColor: "#14b8a6", landingHeader: "Your Beast wallet" },
   embeddedWallets: { ethereum: { createOnLogin: "users-without-wallets" }, solana: { createOnLogin: "users-without-wallets" } },
   supportedChains: [base, arbitrum, bsc, polygon, avalanche, mainnet],
   defaultChain: base,
 };
+
+/** Kept for this visit, because signing in with Telegram can reload the page halfway. */
+const WANTED = "beast-wallet-wanted";
 
 type Props = { view: WalletView; reload: () => Promise<void> };
 
@@ -52,8 +54,11 @@ function Step({ n, title, done, open, onToggle, topic, children }: { n: number; 
 
 function Flow({ view, reload }: Props) {
   const toast = useToast();
-  const { ready, authenticated, login, logout, user, getAccessToken } = usePrivy();
+  const { ready, authenticated, logout, user, getAccessToken } = usePrivy();
+  const { login } = useLogin({ onError: () => want(false) });
   const { addSigners, removeSigners } = useSigners();
+  const { showMfaEnrollmentModal } = useMfaEnrollment();
+  const { linkEmail } = useLinkAccount({ onSuccess: ({ linkMethod }) => { if (linkMethod === "email") void run("email", syncBackup); } });
   const { createWallet } = useCreateWallet();
   const { createWallet: createSolana } = useCreateSolana();
   const { exportWallet } = useExportWallet();
@@ -72,13 +77,18 @@ function Flow({ view, reload }: Props) {
   const wrongLogin = Boolean(authenticated && mine.solana && view.connected && !owner);
 
   const [balances, setBalances] = useState<ChainBalance[] | null>(null);
-  const [chain, setChain] = useState("solana");
   const [opened, setOpened] = useState<number | null>(null);
   const [busy, setBusy] = useState("");
   const [slow, setSlow] = useState(false);
   const [ask, setAsk] = useState<"stop" | Order | null>(null);
-  const [way, setWay] = useState<"link" | "send">("link");
-  const [withdrawing, setWithdrawing] = useState(false);
+  const asked = window.location.hash === "#withdraw";
+  const [withdrawing, setWithdrawing] = useState(asked);
+  const withdrawal = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (asked) withdrawal.current?.scrollIntoView();
+  }, [asked, created]);
+  const [wanted, setWanted] = useState(() => sessionStorage.getItem(WANTED) === "1");
+  const tries = useRef(0);
 
   const check = useCallback(async () => {
     if (solana && evm) await api.walletBalances({ solana, evm }).then(setBalances);
@@ -106,27 +116,69 @@ function Flow({ view, reload }: Props) {
   };
 
   const linked = view.linked.some((l) => (l.usable_usd ?? 0) >= 5);
-  const funded = linked || Boolean(balances?.some((b) => b.ready));
+  const funded = linked || Boolean(balances?.some((b) => (b.usdc ?? 0) + (b.usdt ?? 0) >= startFor(view, b.chain) * 0.8));
   const live = view.connected && view.mode === "live";
-  const next = !created ? 1 : !view.connected ? 2 : !funded ? 3 : 4;
+  const next = !view.connected ? 1 : !view.backup ? 2 : !funded ? 3 : 4;
   const open = opened ?? (live && funded ? 0 : next);
   const toggle = (n: number) => () => setOpened(open === n ? 0 : n);
   const label = (key: string) => view.chains.find((c) => c.key === key)?.label ?? key;
 
-  async function finishCreating() {
-    if (!mine.evm) await createWallet();
-    if (!mine.solana) await createSolana();
+  const want = (on: boolean) => {
+    if (on) sessionStorage.setItem(WANTED, "1");
+    else sessionStorage.removeItem(WANTED);
+    setWanted(on);
+  };
+  // One tap: sign in, make both wallets and give the permission just agreed to.
+  function begin() {
+    tries.current = 0;
+    want(true);
+    if (!authenticated) login({ loginMethods: ["telegram"] });
   }
+  // The way back in after losing Telegram. It agrees to nothing.
+  function byEmail() {
+    want(false);
+    login({ loginMethods: ["email"] });
+  }
+  const token = async () => {
+    const t = await getAccessToken();
+    if (!t) throw new Error("Please sign in again.");
+    return t;
+  };
+  async function syncBackup() {
+    const { wallet } = await api.walletBackup(await token());
+    await reload();
+    setOpened(null);
+    if (wallet.backup) toast("success", "Backup email added");
+  }
+  useEffect(() => {
+    if (!wanted || !ready || !authenticated || busy) return;
+    if (view.connected) return want(false);
+    // The wallet service usually makes both by itself within a few seconds.
+    const t = setTimeout(() => {
+      void run("connect", async () => {
+        if (mine.evm && mine.solana) {
+          want(false);
+          return connect();
+        }
+        try {
+          await (mine.evm ? createSolana() : createWallet());
+        } catch (e) {
+          // It may have been made in the same moment, so look again before giving up.
+          if (++tries.current < 3) return;
+          want(false);
+          throw e;
+        }
+      });
+    }, mine.evm && mine.solana ? 0 : 4000);
+    return () => clearTimeout(t);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [wanted, ready, authenticated, busy, mine.evm?.address, mine.solana?.address, view.connected]);
 
   async function connect() {
     const submit = async () => {
-      const token = await getAccessToken();
-      if (!token) throw new Error("Please sign in again.");
-      await api.connectWallet(token);
+      await api.connectWallet(await token());
     };
-    const token = await getAccessToken();
-    if (!token) throw new Error("Please sign in again.");
-    const { policies } = await api.walletRules(token);
+    const { policies } = await api.walletRules(await token());
     // Permission may already be in place, for example after a dropped connection.
     await submit().catch(async () => {
       for (const [w, policy] of [[mine.solana!, policies.solana], [mine.evm!, policies.ethereum]] as const) {
@@ -137,7 +189,7 @@ function Flow({ view, reload }: Props) {
     });
     await reload();
     setOpened(null);
-    toast("success", "Connected. Beast Trader can now swap in this wallet.");
+    toast("success", "Your Beast wallet is ready");
   }
 
   async function stop() {
@@ -162,7 +214,7 @@ function Flow({ view, reload }: Props) {
   }
 
   const signIn = (
-    <button type="button" className="btn-primary" disabled={!ready} onClick={() => login()}>{ready ? "Continue with Telegram" : "Loading"}</button>
+    <button type="button" className="btn-primary" disabled={!ready} onClick={() => login({ loginMethods: ["telegram"] })}>{ready ? "Continue with Telegram" : "Loading"}</button>
   );
 
   return (
@@ -170,81 +222,62 @@ function Flow({ view, reload }: Props) {
       {!ready && slow && <p role="alert" className="text-sm text-alpha">The wallet service is taking a long time. Check your connection, or switch off any blocker and reload.</p>}
       {wrongLogin && (
         <Card className="border-alpha/50 p-4 text-sm">
-          <p>You are signed in with a different login from the one that owns the connected wallet, so you cannot withdraw from it here.</p>
+          <p>You are signed in with a different login from the one that owns this wallet, so you can't withdraw from it here.</p>
           <button type="button" className="btn-secondary mt-3" onClick={() => void logout()}>Sign out and use the other login</button>
         </Card>
       )}
       {!view.server_live && created && <p className="muted-caption">Real-money trading is not open in this app yet. You can set everything up, and move your money, at any time.</p>}
 
-      <Step n={1} title="Create your trading wallet" done={created} open={open === 1} onToggle={toggle(1)} topic="wallet">
-        {created ? (
+      {view.care.waiting.length > 0 && (
+        <Card className="p-4 text-sm"><p className="font-semibold">We're getting your wallet ready</p><p className="mt-1">Your money on {view.care.waiting.map(label).join(" and ")} is safe and has not been touched. We'll message you when Beast can start.</p></Card>
+      )}
+
+      <Step n={1} title="Create your Beast wallet" done={view.connected} open={open === 1} onToggle={toggle(1)} topic="wallet">
+        {view.connected ? (
           <>
-            <p>Your wallet is ready. It has one address for Solana and one for all the other networks.</p>
-            <div><p className="field-label">Solana</p><CopyAddress address={solana!} /></div>
-            <div><p className="field-label">Ethereum, Base, BNB Chain, Arbitrum, Polygon, Avalanche</p><CopyAddress address={evm!} /></div>
-            <p><strong>Keep a backup.</strong> If you lose your Telegram account, only the private keys can open this wallet. Before you add money, copy both under Withdraw and wallet options below, and store them somewhere safe and offline.</p>
+            <p>Your wallet works on all {view.chains.length} networks. Beast can swap coins in it, and can't send them anywhere.</p>
+            <DailyLimit key={view.daily_limit_usd} view={view} reload={reload} />
           </>
-        ) : authenticated ? (
+        ) : !view.invited ? (
           <>
-            <p>You are signed in. This usually finishes by itself in a few seconds.</p>
-            <button type="button" className="btn-primary" disabled={busy === "create"} onClick={() => run("create", finishCreating)}>{busy === "create" ? "Creating" : "Finish creating my wallet"}</button>
+            <p><strong>Real money is open to invited testers for now.</strong> You can use everything in the app with practice money, and we'll open this to more people later.</p>
+            {!authenticated && <button type="button" className="btn-secondary" disabled={!ready} onClick={byEmail}>I already have a wallet, use my backup email</button>}
           </>
         ) : (
           <>
-            <p>Continue with your Telegram account and your wallet is created for you. There is nothing to install, no email and no recovery phrase.</p>
-            <p>Your Telegram account is the way back in, so turn on two-step verification in Telegram's privacy settings.</p>
-            {signIn}
+            <p>One tap makes a wallet that belongs to you and works on {view.chains.length} networks. There is nothing to install and no recovery phrase.</p>
+            <ul className="space-y-1.5">
+              <li><strong>Beast can:</strong> swap coins in it, buying for up to ${view.daily_limit_usd} a day. You can change this.</li>
+              <li><strong>Beast can't:</strong> send your money to anyone, or see your private key.</li>
+              <li><strong>You can:</strong> take your money out or stop this at any time.</li>
+            </ul>
+            <p className="muted-caption">This doesn't start trading with real money. You switch that on yourself, in the last step.</p>
+            <button type="button" className="btn-primary" disabled={!ready || (wanted && authenticated) || Boolean(busy)} onClick={begin}>{!ready ? "Loading" : (wanted && authenticated) || busy === "connect" ? "Making your wallet" : "Agree and create my wallet"}</button>
+            {!authenticated && <button type="button" className="block min-h-10 text-sm font-semibold text-brand-700 dark:text-brand-300" disabled={!ready} onClick={byEmail}>I lost my old Telegram account</button>}
           </>
         )}
       </Step>
 
-      <Step n={2} title="Connect to Beast Trader" done={view.connected} open={open === 2} onToggle={toggle(2)} topic="permission">
-        {view.connected ? (
+      <Step n={2} title="Add a backup email" done={view.backup} open={open === 2} onToggle={toggle(2)} topic="backup">
+        {!view.connected ? <p>Create your wallet first.</p> : (
           <>
-            <p>Connected. Beast Trader can swap coins in this wallet, and can't send them anywhere.</p>
-            <DailyLimit key={view.daily_limit_usd} view={view} reload={reload} />
-          </>
-        ) : !created ? (
-          <p>Create your wallet first.</p>
-        ) : (
-          <>
-            <ul className="space-y-1.5">
-              <li><strong>Allows:</strong> swapping coins, up to ${view.daily_limit_usd} of buying a day. You can change this.</li>
-              <li><strong>Also allows:</strong> bringing in USDC from a wallet you link yourself, up to the amount you approve there.</li>
-              <li><strong>Never allows:</strong> sending coins to anyone, or seeing your private key.</li>
-              <li><strong>Lasts:</strong> until you stop it on this page.</li>
-            </ul>
-            <p className="muted-caption">Connecting does not start real trading. You stay in practice mode until you change it.</p>
-            {authenticated ? (
-              <button type="button" className="btn-primary" disabled={Boolean(busy) || !mine.solana || !mine.evm} onClick={() => run("connect", connect)}>{busy === "connect" ? "Connecting" : "Give permission and connect"}</button>
-            ) : signIn}
+            <p>{view.backup ? "Your backup email is in place. If you ever lose your Telegram account, it gets you back to your money." : "Your Telegram account opens this wallet. If you lose it, this email is how you get back to your money, so Beast needs it before it trades real money."}</p>
+            {!view.backup && <p className="muted-caption">You get a code by email to confirm it. Use an address you will keep, with a strong password of its own.</p>}
+            {!authenticated ? signIn : !view.backup && <button type="button" className="btn-primary" disabled={Boolean(busy)} onClick={() => (user?.email ? void run("email", syncBackup) : linkEmail())}>{busy === "email" ? "Checking" : user?.email ? "Check again" : "Add my email"}</button>}
           </>
         )}
       </Step>
 
       <Step n={3} title="Add money" done={funded} open={open === 3} onToggle={toggle(3)} topic="fund">
-        {!created ? <p>Create your wallet first.</p> : (
-          <>
-            <div role="group" aria-label="How to add money" className="grid grid-cols-2 gap-1 rounded-full bg-slate-200/70 p-1 dark:bg-slate-800">
-              {([["link", "Link my wallet"], ["send", "Send money"]] as const).map(([k, title]) => (
-                <button key={k} type="button" aria-pressed={way === k} onClick={() => setWay(k)} className={cx("min-h-10 rounded-full px-2 text-sm font-semibold", way === k ? "bg-white shadow-card dark:bg-slate-600" : "text-slate-600 dark:text-slate-300")}>{title}</button>
-              ))}
-            </div>
-            {way === "link" ? (view.connected ? <LinkWallet view={view} reload={reload} /> : <p>Connect your trading wallet in step 2 first. Then you can link the wallet where you keep your money.</p>) : (
-              <>
-                <FundingGuide chains={view.chains} solana={solana!} evm={evm!} chain={chain} onChain={setChain} />
-                <FundingStatus view={view} balance={balances?.find((b) => b.chain === chain)} chain={chain} loading={!balances} busy={busy === "check"} onCheck={() => run("check", check)} />
-              </>
-            )}
-          </>
-        )}
+        {!view.connected ? <p>Create your wallet first.</p> : !view.backup ? <p>Add your backup email first. Then your money is safe even if you lose Telegram.</p>
+          : <AddMoney view={view} solana={solana!} evm={evm!} balances={balances} busy={busy === "check"} onCheck={() => void run("check", check)} reload={reload} />}
       </Step>
 
-      <Step n={4} title="Go live" done={live} open={open === 4} onToggle={toggle(4)} topic="live">
+      <Step n={4} title="Let Beast trade" done={live} open={open === 4} onToggle={toggle(4)} topic="live">
         {live ? (
-          <p>Real money is on. {view.authority === "auto" ? "The app trades by itself, inside your limits." : "You confirm each trade before it is placed."}</p>
+          <p>Real money is on. {view.authority === "auto" ? "Beast trades by itself, inside your limits." : "You confirm each trade before it is placed."}</p>
         ) : (
-          <p>You are in practice mode. Under Trading rules you choose whether you confirm each trade or the app trades alone, set your risk, and switch to real money. The app checks that everything is ready first.</p>
+          <p>You are using practice money. On the next page you choose how careful Beast is and switch to real money. It checks that everything is ready first.</p>
         )}
         <Link to="/account/rules" className={live ? "btn-secondary" : "btn-primary"}>{live ? "Change trading rules" : "Choose how to trade"}</Link>
       </Step>
@@ -280,7 +313,7 @@ function Flow({ view, reload }: Props) {
       )}
 
       {created && (
-        <Card className="p-4 text-sm">
+        <div ref={withdrawal} className="scroll-mt-20"><Card className="p-4 text-sm">
           <button type="button" aria-expanded={withdrawing} onClick={() => setWithdrawing(!withdrawing)} className="flex min-h-10 w-full items-center justify-between text-left font-display text-base font-bold">
             Withdraw and wallet options <ChevronDown size={18} className={cx("text-slate-400 transition-transform", withdrawing && "rotate-180")} />
           </button>
@@ -289,13 +322,19 @@ function Flow({ view, reload }: Props) {
               {owner ? (
                 <>
                   <WithdrawForm chains={view.chains} balances={balances ?? []} solana={solana!} evm={evm!} onDone={() => void check().catch(() => {})} />
-                  <div className="border-t border-slate-200 pt-4 dark:border-slate-800">
-                    <p className="font-semibold">Copy your private key</p>
-                    <p className="muted-caption mb-3 mt-1">Opens a private window where you can copy the key into Phantom or MetaMask. Beast Trader cannot see it. Never share it with anyone.</p>
+                  <div className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+                    <p className="font-semibold">Save your private keys{view.keys_saved && <span className="ml-2 text-xs font-normal text-slate-500 dark:text-slate-400">Saved</span>}</p>
+                    <p className="muted-caption">With these keys the money stays yours, whatever happens to Telegram or to this app. Each opens in a private window that Beast can't see. Write them down or keep them in a password manager. Anyone who has them can take everything, so never send them to anybody. Beast never asks for them.</p>
                     <div className="flex flex-wrap gap-2">
                       <button type="button" className="btn-secondary" onClick={() => run("export", () => exportSolana({ address: solana! }))}>Solana key</button>
                       <button type="button" className="btn-secondary" onClick={() => run("export", () => exportWallet({ address: evm! }))}>Key for other networks</button>
+                      {!view.keys_saved && view.connected && <button type="button" className="btn-secondary" disabled={Boolean(busy)} onClick={() => run("saved", async () => { await api.keysSaved(); await reload(); })}>I saved both</button>}
                     </div>
+                  </div>
+                  <div className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+                    <p className="font-semibold">Extra lock for withdrawals</p>
+                    <p className="muted-caption">{user?.mfaMethods.length ? "On. Withdrawing or showing a key asks for a code from your authenticator app. Beast keeps trading as normal." : "Ask for a code from an authenticator app, such as Google Authenticator, before money leaves or a key is shown. Beast keeps trading as normal."}</p>
+                    <button type="button" className="btn-secondary" disabled={Boolean(busy)} onClick={() => run("lock", showMfaEnrollmentModal)}>{user?.mfaMethods.length ? "Change the lock" : "Add the lock"}</button>
                   </div>
                 </>
               ) : !wrongLogin && (
@@ -307,7 +346,7 @@ function Flow({ view, reload }: Props) {
               </div>
             </div>
           )}
-        </Card>
+        </Card></div>
       )}
 
       <ConfirmModal
@@ -329,7 +368,7 @@ function Flow({ view, reload }: Props) {
       <ConfirmModal
         open={Boolean(ask && ask !== "stop")}
         title={ask && ask !== "stop" ? `Sell all your ${ask.symbol}?` : ""}
-        body={<p>The app sells it for USDC at the current price. The money stays in your trading wallet. This can take a minute.</p>}
+        body={<p>The app sells it for USDC at the current price. The money stays in your Beast wallet. This can take a minute.</p>}
         confirmLabel="Sell now"
         cancelLabel="Keep it"
         busy={busy === "sell"}
@@ -340,34 +379,9 @@ function Flow({ view, reload }: Props) {
   );
 }
 
-function FundingStatus({ view, balance, chain, loading, busy, onCheck }: { view: WalletView; balance?: ChainBalance; chain: string; loading: boolean; busy: boolean; onCheck: () => void }) {
-  const c = view.chains.find((x) => x.key === chain)!;
-  const row = (ok: boolean, text: string) => (
-    <li className="flex items-center gap-2">
-      <span className={cx("grid h-5 w-5 shrink-0 place-items-center rounded-full", ok ? "bg-brand-600 text-white" : "border border-slate-300 dark:border-slate-600")}>{ok && <Check size={12} aria-label="Done" />}</span>
-      {text}
-    </li>
-  );
-  return (
-    <div className="rounded-control border border-slate-200 p-4 dark:border-slate-700" aria-live="polite">
-      <p className="font-semibold">On {c.label} now</p>
-      {loading ? <p className="muted-caption mt-1">Checking</p> : balance?.usdc == null || balance.native == null ? (
-        <p className="muted-caption mt-1">{c.label} could not be read just now. It will be checked again shortly.</p>
-      ) : (
-        <ul className="mt-2 space-y-1.5">
-          {row(balance.usdc >= 5, balance.usdc >= 5 ? `$${balance.usdc.toFixed(2)} in USDC` : `$${balance.usdc.toFixed(2)} in USDC. Add at least $5.`)}
-          {row(balance.native >= c.minNative, balance.native >= c.minNative ? `Enough ${c.native} for fees` : `Not enough ${c.native} for fees. Add about ${c.minNative * 3}.`)}
-        </ul>
-      )}
-      <button type="button" className="btn-secondary mt-3 !px-4 !py-2 text-xs" disabled={busy} onClick={onCheck}>{busy ? "Checking" : "I sent it, check now"}</button>
-      <p className="muted-caption mt-2 text-xs">Usually arrives within a minute or two. Exchanges can take longer.</p>
-    </div>
-  );
-}
-
 function Balances({ view, balances }: { view: WalletView; balances: ChainBalance[] | null }) {
   if (!balances) return <p className="muted-caption mt-2">Checking</p>;
-  const shown = balances.filter((b) => b.usdc == null || b.usdc > 0 || (b.native ?? 0) > 0);
+  const shown = balances.filter((b) => b.usdc == null || b.usdc > 0 || (b.usdt ?? 0) > 0 || (b.native ?? 0) > 0);
   if (!shown.length) return <p className="muted-caption mt-2">Nothing here yet. Step 3 shows how to add money.</p>;
   return (
     <ul className="mt-2 divide-y divide-slate-200 text-sm dark:divide-slate-800">
@@ -378,7 +392,7 @@ function Balances({ view, balances }: { view: WalletView; balances: ChainBalance
           <li key={b.chain} className="flex items-center justify-between gap-3 py-2.5">
             <span>{c.label}</span>
             {b.usdc == null || b.native == null ? <span className="muted-caption text-xs">Could not be read</span> : (
-              <span className="tnum text-right font-mono text-xs"><span className="text-sm font-semibold">${b.usdc.toFixed(2)}</span><br />{Number(b.native.toPrecision(4))} {c.native}</span>
+              <span className="tnum text-right font-mono text-xs"><span className="text-sm font-semibold">${(b.usdc + (b.usdt ?? 0)).toFixed(2)}</span><br />{Number(b.native.toPrecision(4))} {c.native}</span>
             )}
           </li>
         );

@@ -165,11 +165,11 @@ test("real money is shown in the same shape, and says when a balance can't be re
   const see = (all) => portfolio(id, { priceOf: async () => 110, fundsOf: async () => ({ connected: true, unread: [], ...all }) });
   const a = await see({ total_usd: 150, free_usd: 40, free: { cex: 40 } });
   assert.deepEqual([a.mode, a.value_usd, a.cash_usd, a.open_usd, a.open.length, a.start_usd], ["live", 150, 40, 9.7, 1, null], "practice trades are left out, and a held coin is counted once");
-  assert.equal(a.max_trade_usd.cex, 40);
+  assert.equal(a.max_trade_usd.cex, 15, "a tenth of the money");
   const blind = await see({ total_usd: null, free_usd: null, unread: ["OKX"], free: { cex: null } });
   assert.deepEqual([blind.value_usd, blind.cash_usd, blind.open_usd, blind.connected, blind.unread], [null, null, 9.7, true, ["OKX"]]);
   // Arbitrage buys on one exchange and sells on another, so both hold money.
   await insertRow("orders", { device_id: id, symbol: "TAO", chain: "cex", venue: "arb", side: "BUY", mode: "live", status: "settled", qty: 1, notional_usd: 50, filled_price: 1, pnl_usd: 0.4, pnl_pct: 0.008, settled_at: new Date().toISOString() });
   const both = await see({ total_usd: 210, free_usd: 100, free: { cex: 40 } });
-  assert.deepEqual([both.cash_usd, both.value_usd, both.finished_usd, both.arbitrage, both.max_trade_usd.cex], [100, 210, 0.4, { trades: 1, usd: 0.4 }, 40]);
+  assert.deepEqual([both.cash_usd, both.value_usd, both.finished_usd, both.arbitrage, both.max_trade_usd.cex], [100, 210, 0.4, { trades: 1, usd: 0.4 }, 21]);
 });

@@ -131,7 +131,7 @@ export default function Strategies() {
                         <AgainstBitcoin s={s} />
                       </dl>
                     )}
-                    {s.id === "arb_gap" && <div className="mt-2 border-t border-slate-200 pt-2 dark:border-slate-800"><RealArbitrage r={report.real_arbitrage} busy={busy === "real"} onChange={(on) => change("real", () => api.saveSettings({ real_arbitrage: on }), (r) => ({ ...r, real_arbitrage: r.real_arbitrage && { ...r.real_arbitrage, on, stopped: null } }))} /></div>}
+                    {s.id === "arb_gap" && <div className="mt-2 border-t border-slate-200 pt-2 dark:border-slate-800"><RealArbitrage r={report.real_arbitrage} /></div>}
                     {s.missing.length > 0 && (
                       <details className="mt-2 text-sm">
                         <summary className="flex min-h-10 cursor-pointer items-center font-semibold text-slate-600 dark:text-slate-300">What it still has to show</summary>

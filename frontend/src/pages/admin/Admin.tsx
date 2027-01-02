@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
-import { api, type AdminAction, type AdminJob, type AdminOverview, type AdminUser, type Order, type RealMoneySwitch } from "../../lib/api";
+import { api, type AdminAction, type AdminJob, type AdminOverview, type AdminUser, type FeeWallet, type Order, type RealMoneySwitch } from "../../lib/api";
 import { fmtSigned, isOpen, tradeStatus } from "../../lib/format";
 import { useAppState } from "../../lib/state";
+import { CopyAddress } from "../../wallet/funding";
 import { PageHead, Switch, Tabs } from "../../components/Section";
 import { useToast } from "../../components/Toast";
 import { Card, ConfirmModal, Empty, SkeletonRows, cx } from "../../components/ui";
 
-const TABS = [{ to: "/admin", label: "Status" }, { to: "/admin/jobs", label: "Jobs" }, { to: "/admin/users", label: "Users" }, { to: "/admin/activity", label: "Activity" }];
+const TABS = [{ to: "/admin", label: "Status" }, { to: "/admin/jobs", label: "Jobs" }, { to: "/admin/users", label: "Users" }, { to: "/admin/fees", label: "Fees" }, { to: "/admin/activity", label: "Activity" }];
 const usd = (n: number) => `$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const signed = (n: number) => fmtSigned(n, usd);
 const person = (id: string) => (id.startsWith("tg:") ? id.slice(3) : id.slice(0, 12));
@@ -184,8 +185,9 @@ function Status() {
         <Card className={LIST}>
           <Row label="Users">{o.users.total}{o.users.new_24h ? `, ${o.users.new_24h} new today` : ""}</Row>
           <Row label="Using real money">{o.users.live}</Row>
+          <Row label="Testers for real money">{o.users.testers} of {o.users.max_testers}</Row>
           <Row label="Orders go to">{o.network === "mainnet" ? "The real markets" : "A test network"}</Row>
-          <Row label="Trading wallets">{o.wallets_enabled ? "Set up" : "Not set up yet"}</Row>
+          <Row label="Beast wallets">{o.wallets_enabled ? "Set up" : "Not set up yet"}</Row>
           <Row label="Database"><Tag tone={o.database.connected ? "good" : "bad"}>{o.database.connected ? "Connected" : "Not answering"}</Tag></Row>
         </Card>
       </section>
@@ -214,6 +216,7 @@ const JOB: Record<string, [name: string, does: string]> = {
   autoexec: ["Find and place trades", "The AI's own purchases"],
   improve: ["Learn from results", "Rebuilds the strategies"],
   ideas: ["AI model ideas", "Checks the AI models people connected and asks each for new rules once a week"],
+  wallets: ["Look after wallets", "Sees money arrive, pays first fees, swaps for fee coins and sends reminders"],
   daily: ["Send daily summaries", "One message to each user"],
 };
 const often = (min: number) => (min === 1 ? "every minute" : min < 60 ? `every ${min} min` : min < 1440 ? `every ${min / 60} hours` : "once a day");
@@ -262,6 +265,7 @@ function Users() {
   const { busy, act } = useAct(load);
   const [find, setFind] = useState("");
   const [ask, setAsk] = useState<AdminUser | null>(null);
+  const [invite, setInvite] = useState<AdminUser | null>(null);
   if (!data) return error ? <Trouble>{error}</Trouble> : <SkeletonRows n={4} />;
   const rows = data.filter((u) => u.id.includes(find.trim()));
   return (
@@ -272,15 +276,17 @@ function Users() {
         <Card className={LIST}>
           {rows.slice(0, 100).map((u) => {
             const on = (action: string, done: string) => () => void act(u.id, () => api.adminUser(u.id, action), done);
-            const has = [...u.exchanges, ...(u.wallet ? ["trading wallet"] : [])];
+            const has = [...u.exchanges, ...(u.wallet ? ["Beast wallet"] : [])];
             return (
               <div key={u.id} className="space-y-2 px-4 py-4 text-sm">
                 <div className="flex items-start justify-between gap-3">
                   <span className="min-w-0"><span className="tnum font-mono font-semibold">{person(u.id)}</span><span className={cx("block", hint)}>Joined {new Date(u.joined).toLocaleDateString()}{has.length ? `. Connected: ${has.join(", ")}` : ""}</span></span>
                   <Tag tone={u.blocked ? "bad" : u.mode === "live" ? "warn" : "plain"}>{u.blocked ? "Blocked" : u.mode === "live" ? "Real money" : "Practice"}</Tag>
                 </div>
-                <p className={hint}>Open: {u.open_paper} practice, {u.open_live} real. Autopilot {u.autopilot ? "on" : "off"}.</p>
+                <p className={hint}>Open: {u.open_paper} practice, {u.open_live} real. Autopilot {u.autopilot ? "on" : "off"}. {u.admin ? "Admin, may use real money." : u.tester ? "Tester, may use real money." : "Practice money only."}</p>
                 <div className="flex flex-wrap gap-2">
+                  {!u.admin && (u.tester ? <button type="button" className="btn-secondary !px-4" disabled={Boolean(busy)} onClick={on("tester_off", "Removed from testers. Nothing new is bought with their real money")}>Remove from testers</button>
+                    : <button type="button" className="btn-primary !px-4" disabled={Boolean(busy)} onClick={() => setInvite(u)}>Allow real money</button>)}
                   <button type="button" className="btn-secondary !px-4" disabled={Boolean(busy)} onClick={u.autopilot ? on("autopilot_off", "Autopilot is off") : on("autopilot_on", "Autopilot is on")}>{u.autopilot ? "Autopilot off" : "Autopilot on"}</button>
                   {u.mode === "live" && <button type="button" className="btn-secondary !px-4" disabled={Boolean(busy)} onClick={on("practice", "Moved to practice")}>Move to practice</button>}
                   {u.blocked ? <button type="button" className="btn-secondary !px-4" disabled={Boolean(busy)} onClick={on("unblock", "Unblocked")}>Unblock</button> : <button type="button" className="btn-secondary !px-4" disabled={Boolean(busy)} onClick={() => setAsk(u)}>Block</button>}
@@ -290,6 +296,9 @@ function Users() {
           })}
         </Card>
       )}
+      <ConfirmModal open={Boolean(invite)} title={`Allow real money for ${invite ? person(invite.id) : ""}?`} confirmLabel="Allow real money" cancelLabel="Go back" busy={Boolean(busy)}
+        body={<p>They can create a Beast wallet, add money and trade with it, once real-money trading is open and they pass the practice checks. They can lose money. Only allow people you know and have told this.</p>}
+        onCancel={() => setInvite(null)} onConfirm={() => invite && void act(invite.id, () => api.adminUser(invite.id, "tester_on"), "Added to testers").then(() => setInvite(null))} />
       <ConfirmModal open={Boolean(ask)} title={`Block ${ask ? person(ask.id) : ""}?`} confirmLabel="Block" cancelLabel="Go back" destructive busy={Boolean(busy)}
         body={<p>They can't open the app or use the bot, and Beast makes no new trades for them. Trades they already have still close at their stop loss or target.</p>}
         onCancel={() => setAsk(null)} onConfirm={() => ask && void act(ask.id, () => api.adminUser(ask.id, "block"), "Blocked").then(() => setAsk(null))} />
@@ -297,9 +306,79 @@ function Users() {
   );
 }
 
+const PAID: Record<string, [tone: "good" | "bad" | "warn" | "plain", word: string]> = { paid: ["good", "Paid"], sent: ["warn", "On its way"], unknown: ["warn", "Not confirmed"], failed: ["bad", "Failed"] };
+const coin = (n: number, symbol: string) => `${Number(n.toPrecision(3))} ${symbol}`;
+
+/** The app's own wallet, which pays new people's first network fee and nothing else. */
+function Fees() {
+  const { data: w, error, load } = useLive(api.adminFeeWallet);
+  const { busy, act } = useAct(load);
+  const [limit, setLimit] = useState("");
+  if (!w) return error ? <Trouble>{error}</Trouble> : <SkeletonRows n={4} />;
+  const intro = <p className="muted-caption">This wallet pays the first network fee for new people, once per person and network, after their money has arrived. After that Beast swaps a little of their own money for fees.</p>;
+  if (!w.created) {
+    return (
+      <div className="space-y-4">
+        {error && <Trouble>{error}</Trouble>}
+        {intro}
+        {w.enabled ? <button type="button" className="btn-primary" disabled={Boolean(busy)} onClick={() => void act("create", api.adminCreateFeeWallet, "The fee wallet is ready. Add a little money to it")}>{busy ? "Creating" : "Create the fee wallet"}</button>
+          : <Empty title="Beast wallets come first" hint="Finish the wallet setup in the deploy guide. Then you can create the fee wallet here." />}
+      </div>
+    );
+  }
+  const daily = w as Required<FeeWallet>;
+  const n = Number(limit);
+  return (
+    <div className="space-y-6">
+      {error && <Trouble>{error}</Trouble>}
+      {intro}
+      <section>
+        <Heading>What is in it</Heading>
+        <Card className={LIST}>
+          {daily.chains.map((c) => (
+            <Row key={c.chain} label={<><span className="font-semibold">{c.label}</span><span className={cx("block", hint)}>{c.native === null ? "Could not be read" : `${coin(c.native, c.symbol)}${c.usd === null ? "" : `, ${usd(c.usd)}`}`}</span></>}>
+              {c.fees_left === null ? <Tag tone="plain">Not known</Tag> : <Tag tone={c.fees_left >= 20 ? "good" : c.fees_left > 0 ? "warn" : "plain"}>{c.fees_left > 0 ? `Enough for ${c.fees_left}` : "Empty"}</Tag>}
+            </Row>
+          ))}
+        </Card>
+        <p className={cx("mt-2", hint)}>You get a Telegram message when a network you funded has about 20 first fees left. On an empty network, people are asked to bring their own fee coin.</p>
+      </section>
+      <section className="space-y-4">
+        <Heading>Add money to it</Heading>
+        <p className="text-sm">Start with Solana (SOL), Base (ETH) and BNB Chain (BNB). About $10 on each is plenty. Send only the network's own coin, and only on that network.</p>
+        <div><p className="field-label">Solana</p><CopyAddress address={daily.solana} /></div>
+        <div><p className="field-label">All other networks</p><CopyAddress address={daily.evm} /></div>
+      </section>
+      <section>
+        <Heading>Limits</Heading>
+        <Card className={LIST}>
+          <Row label="Paid today">{usd(daily.today_usd)} of {usd(daily.daily_usd)}</Row>
+          <Row label="Paid this month">{usd(daily.month_usd)} of {usd(daily.month_cap_usd)}</Row>
+          <form className="flex items-end gap-2 px-4 py-3" onSubmit={(e) => { e.preventDefault(); void act("limit", () => api.adminFeeLimit(n), "Daily limit saved").then(() => setLimit("")); }}>
+            <div className="min-w-0 flex-1"><label htmlFor="fee-limit" className="field-label">Most to pay in a day, in US dollars</label><input id="fee-limit" className="input tnum" inputMode="decimal" autoComplete="off" placeholder={String(daily.daily_usd)} value={limit} onChange={(e) => setLimit(e.target.value.replace(/[^\d.]/g, ""))} /></div>
+            <button type="submit" className="btn-secondary" disabled={Boolean(busy) || limit === "" || n < daily.daily.min || n > daily.daily.max}>Save</button>
+          </form>
+        </Card>
+        <p className={cx("mt-2", hint)}>From ${daily.daily.min} to ${daily.daily.max} a day.</p>
+      </section>
+      <section>
+        <Heading>Recent payments</Heading>
+        {daily.payments.length === 0 ? <Empty title="None yet" hint="Each first fee it pays shows here." /> : (
+          <Card className={LIST}>
+            {daily.payments.map((p) => (
+              <Row key={`${p.user}:${p.chain}`} label={<><span className="tnum font-mono">{person(p.user)}</span><span className={cx("block", hint)}>{coin(p.native, p.symbol)} on {chainName(p.chain)}, {usd(p.usd)}, {ago(p.at)}</span></>}><Tag tone={PAID[p.status]?.[0] ?? "plain"}>{PAID[p.status]?.[1] ?? p.status}</Tag></Row>
+            ))}
+          </Card>
+        )}
+      </section>
+    </div>
+  );
+}
+
 const VIEWS = [["trades", "Trades"], ["decisions", "AI decisions"], ["log", "Your actions"]] as const;
 const WORD: Record<string, string> = {
   "safety:stop": "Stopped new trades", "safety:stop_all": "Stopped everything", "safety:resume": "Resumed trading", "safety:clear": "Cleared a safety stop", "job:run": "Ran a job", "job:pause": "Paused a job", "job:resume": "Switched a job on",
+  "user:tester_on": "Allowed real money", "user:tester_off": "Removed from testers", "fee_wallet:create": "Created the fee wallet", "fee_wallet:limit": "Changed the daily fee limit",
   "user:block": "Blocked", "user:unblock": "Unblocked", "user:practice": "Moved to practice", "user:autopilot_off": "Autopilot off", "user:autopilot_on": "Autopilot on", "strategy:on": "Strategy on", "strategy:off": "Strategy off",
 };
 const Line = ({ title, sub, right }: { title: ReactNode; sub: ReactNode; right?: ReactNode }) => (
@@ -352,6 +431,7 @@ export default function Admin() {
         <Route index element={<Status />} />
         <Route path="jobs" element={<Jobs />} />
         <Route path="users" element={<Users />} />
+        <Route path="fees" element={<Fees />} />
         <Route path="activity" element={<Activity />} />
         <Route path="*" element={<Navigate to="/admin" replace />} />
       </Routes>

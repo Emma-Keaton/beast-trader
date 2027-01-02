@@ -21,7 +21,7 @@ const world = (o = {}) => ({
 test("every account is added up once, and one that can't be read is named", async () => {
   const settings = { exchanges: { okx: key, kucoin: key, bybit: { apiKey: "half" } }, exchange_id: "okx", trading_wallet: WALLET };
   const f = await readFunds("nobody", settings, world());
-  // OKX 50 + 101. Trading wallet 30 + 20. Linked 200 + 200.
+  // OKX 50 + 101. Beast wallet 30 + 20. Linked 200 + 200.
   assert.equal(f.total_usd, 601);
   assert.equal(f.free_usd, 40 + 30 + 75, "only dollars Beast may use count as free");
   assert.deepEqual(f.unread, ["KuCoin"]);
@@ -44,11 +44,11 @@ test("arbitrage set-up says what is still missing", async () => {
     return arbitrageSetup(id, { fundsOf: async () => ({ sources }) });
   };
   const none = await look([at("coinbase", 500)]);
-  assert.deepEqual(none.steps, { exchanges: false, dollars: false, coins: false, automatic: false, proven: false });
-  const same = await look([at("okx", 100, [["SOL", 80]]), at("kucoin", 0)]);
-  assert.deepEqual([same.steps.exchanges, same.steps.dollars, same.steps.coins], [true, true, false], "the coin has to be on the other exchange");
-  const good = await look([at("okx", 100), at("kucoin", 0, [["SOL", ENOUGH_USD], ["DUST", 1]])], { trading_mode: "live", trade_authority: "auto" });
-  assert.deepEqual([good.steps.coins, good.steps.automatic, good.ready], [true, true, false]);
+  assert.deepEqual(none.steps, { exchanges: false, dollars: false, automatic: false, proven: false });
+  const same = await look([at("okx", 100), at("kucoin", 0)]);
+  assert.deepEqual([same.steps.exchanges, same.steps.dollars], [true, false], "both exchanges need dollars");
+  const good = await look([at("okx", 100), at("kucoin", ENOUGH_USD, [["SOL", ENOUGH_USD], ["DUST", 1]])], { trading_mode: "live", trade_authority: "auto" });
+  assert.deepEqual([good.steps.dollars, good.steps.automatic, good.ready], [true, true, false]);
   assert.deepEqual(good.exchanges.find((e) => e.id === "kucoin").coins, [{ symbol: "SOL", value_usd: ENOUGH_USD }]);
 
   const t = (symbol, buy, sell) => ({ symbol, evidence: { route: { buy, sell } } });

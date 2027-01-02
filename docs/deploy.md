@@ -120,18 +120,20 @@ is the web app from step 3; Telegram signs people in, so there is no password.
 Run step 3 again if either address changes. To also get a direct link such as
 `t.me/YourBot/app`, use `/newapp` in BotFather with the web app's address.
 
-## 6. Trading wallets for on-chain coins
+## 6. Beast wallets
 
 Optional. Without it, on-chain coins stay practice only and exchanges work as before.
 It covers Solana, Ethereum, Base, BNB Chain, Arbitrum, Polygon and Avalanche.
 
-Each user gets a separate wallet, made by Privy and owned by them. The backend may
+Each user gets a wallet of their own, made by Privy and owned by them. The backend may
 only swap in it, and bring in USDC from a wallet the user linked. Privy's free plan has monthly user and signature limits; check them
 on privy.io before inviting many people.
 
 1. Create an account and an app at dashboard.privy.io.
-2. Under login methods, switch on **Telegram** and switch the others off. No email or SMTP
-   is needed. Telegram asks for a client
+2. Under login methods, switch on **Telegram** and **Email**, and switch the others off. Email is
+   only the backup way in. Privy sends the codes itself, so no SMTP is needed. Under
+   multi-factor authentication, switch on **authenticator app**: people can add it as an extra
+   lock on withdrawals. Telegram asks for a client
    id and secret: get them in @BotFather, in the bot's web login settings, and add
    `https://auth.privy.io/api/v1/oauth/callback` as an allowed address there. Also switch
    on seamless authentication, so people inside Telegram are signed in without a prompt.
@@ -150,9 +152,17 @@ on privy.io before inviting many people.
 7. If the database was set up earlier, run `supabase/schema.sql` and `supabase/cron.sql`
    again. The second adds the job that sells at stop losses and targets.
 
-Then open **Account > Trading wallet** in the app: it walks through creating, funding and connecting.
-Test with a few dollars on Solana or Base, including a withdrawal, before telling
-anyone else about it.
+Then, in the app:
+
+8. Open **Account > Admin > Fees** and press **Create the fee wallet**. Send it about $10 each of
+   SOL on Solana, ETH on Base and BNB on BNB Chain, to the addresses shown there. It pays each
+   person's first network fee, once per network, after $50 has arrived ($200 on Ethereum). It can
+   only send small first-fee amounts, up to a daily limit and $20 a month.
+9. Open **Account > Beast wallet** and go through it yourself: create it, add the backup email,
+   add money, and withdraw a little again. Then sign out, and check that the backup email
+   alone gets you back in. Do all this before anybody else puts money in.
+10. Under **Admin > Users**, press **Allow real money** for each tester, up to 20. Everybody else
+    stays on practice money.
 
 Optional settings: `JUPITER_API_KEY` for higher Solana limits, and your own network
 connections such as `SOLANA_RPC_URL` and `BASE_RPC_URL`. The free public ones are used
@@ -179,7 +189,8 @@ and only for a user whose own practice trades made a profit.
 | signals | 1 min | reads followed channels, interprets, trades if allowed |
 | flow | 1 min | large trades on Binance, OKX, Coinbase and Gate.io, futures bets, volume bursts, whale transfers |
 | poll | 2 min | what the AI thinks of each coin people follow |
-| positions | 1 min | sells at the stop loss, target or time limit: practice, trading wallet and exchange |
+| positions | 1 min | sells at the stop loss, target or time limit: practice, Beast wallet and exchange |
+| wallets | 2 min | sees money arrive, pays first fees, swaps USDT to USDC and a little USDC for fees, sends reminders |
 | arbitrage | 2 min | compares exchanges and futures fees. Real money only when the admin opens it |
 | dex | 10 min | trending pools on seven chains |
 | autoexec | 10 min | looks for strategy trades, then copies them to each user |
@@ -201,6 +212,9 @@ How the AI learns from all this is in [how-it-works.md](how-it-works.md).
       the exchange allows it. Vercel's servers have no fixed address on the free plan.
 - [ ] The first order limit under **Account > Trading rules** is an amount you can lose.
 - [ ] `/kill on` and `/kill off` in the bot, or the same buttons under Account, Admin, stop and resume trading.
+- [ ] The law where your users live allows this. Trading other people's money for them can need a
+      licence, in Nigeria too. Ask a lawyer before anybody but you uses real money.
+- [ ] The fee wallet holds money, and the backup email was tested.
 - [ ] Only then switch on **Real-money trading** under Admin > Status. No redeploy is needed.
 - [ ] Arbitrage with real money has its own switch below it. Leave it closed until
       "Price gaps between exchanges" is Proven and you have tried it yourself with a small amount.

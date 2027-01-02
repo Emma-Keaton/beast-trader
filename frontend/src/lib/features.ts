@@ -54,15 +54,15 @@ export const FEATURES = [
     use: "You see what each open trade would make if sold now, and whether it is practice or real money. Tap Sell now to end one early. Finished trades show what you made or lost after fees.",
   },
   {
-    id: "wallet", path: "/account/wallet", title: "Trading wallet",
-    what: "A separate wallet for newer coins that exchanges don't sell. It belongs to you.",
-    how: "Link your own wallet, such as Phantom or MetaMask, with one approval and a limit, or send money over. Beast can swap coins inside it, but can never send your money away.",
-    use: "Not needed for practice. When you are ready, the page walks you through it step by step.",
+    id: "wallet", path: "/account/wallet", title: "Beast wallet",
+    what: "The wallet Beast trades from. It belongs to you, and one tap creates it.",
+    how: "Put money in from an exchange or from your own wallet. Beast can swap coins inside it, but can never send your money away. A backup email gets you back in if you lose Telegram.",
+    use: "Not needed for practice. When you are ready, the page walks you through it, even if you have never owned crypto.",
   },
   {
     id: "exchanges", path: "/account/exchanges", title: "Exchanges",
     what: "Connect an account you already have, such as Binance or Coinbase, to trade the well-known coins there.",
-    how: "You make a key on the exchange that allows trading but not withdrawals. It works side by side with the trading wallet, and Beast picks the right one for each coin.",
+    how: "You make a key on the exchange that allows trading but not withdrawals. It works side by side with the Beast wallet, and Beast picks the right one for each coin.",
     use: "Follow the steps on the page. Never tick the withdrawals box.",
   },
   {

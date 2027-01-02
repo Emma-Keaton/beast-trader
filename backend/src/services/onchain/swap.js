@@ -1,5 +1,6 @@
 /**
- * One swap between USDC and a token, from a user's trading wallet.
+ * One swap from a user's Beast wallet: USDC and a token, USDT to USDC, or a
+ * little USDC to the coin that pays network fees.
  *
  * Solana goes through Jupiter, every other chain through KyberSwap's router.
  * The outcome is one of three, and the third matters most:
@@ -22,18 +23,21 @@ const SLIPPAGE_BPS = { BUY: 100, SELL: 300 };
 
 const fail = (reason) => ({ status: "failed", reason });
 
-/** @param o `{ wallet, chain, side, token, amount, key }`; amount is the input in base units, key makes retries safe */
+/**
+ * @param o `{ wallet, chain, side, token, amount, key }`; amount is the input in base units, key makes retries safe.
+ *   `from` and `to` name another pair, and `minGas` how much of the fee coin is enough for this one
+ */
 export async function swap(o) {
   const c = CHAINS[o.chain];
-  const [from, to] = o.side === "BUY" ? [c.usdc, o.token] : [o.token, c.usdc];
+  const [from, to] = o.from ? [o.from, o.to] : o.side === "BUY" ? [c.usdc, o.token] : [o.token, c.usdc];
   const job = { ...o, from, to, wallet: o.wallet };
   try {
     const [have, gas] = await Promise.all([tokenBalance(o.chain, from, o.wallet.address), nativeBalance(o.chain, o.wallet.address)]);
     if (have < o.amount) {
-      return fail(o.side === "BUY" ? `not enough USDC on ${c.label}: the trading wallet has $${fromRaw(have, c.usdcDecimals).toFixed(2)}` : "the trading wallet no longer holds this token");
+      return fail(from === c.usdc ? `not enough USDC on ${c.label}: the Beast wallet has $${fromRaw(have, c.usdcDecimals).toFixed(2)}` : "the Beast wallet no longer holds this token");
     }
-    if (fromRaw(gas, c.nativeDecimals) < c.minNative) {
-      return fail(`add about ${c.minNative * 3} ${c.native} on ${c.label} to the trading wallet to pay network fees`);
+    if (fromRaw(gas, c.nativeDecimals) < (o.minGas ?? c.minNative)) {
+      return fail(`add about ${c.minNative * 3} ${c.native} on ${c.label} to the Beast wallet to pay network fees`);
     }
     return await (c.kind === "solana" ? solanaSwap(job) : evmSwap(job));
   } catch (err) {
@@ -47,10 +51,12 @@ async function settle(job, hash) {
   return outcome(job, hash, r);
 }
 
-export function outcome({ from, to }, hash, r) {
+export function outcome({ chain, from, to }, hash, r) {
   if (!r) return { status: "unknown", hash, reason: "sent, but the network has not confirmed it yet" };
   if (!r.ok) return { status: "failed", hash, reason: "the network rejected the swap; only the network fee was spent" };
   const [spent, received] = [r.spent(from), r.received(to)];
+  // The fee coin leaves no transfer record, so what was paid has to do.
+  if (to === CHAINS[chain]?.nativeToken && spent > 0n) return { status: "filled", hash, spent, received: null };
   if (received <= 0n || spent <= 0n) return { status: "unknown", hash, reason: "confirmed, but the amounts could not be read" };
   return { status: "filled", hash, spent, received };
 }
@@ -70,11 +76,15 @@ async function kyberRoute({ chain, side, from, to, amount }) {
 async function evmSwap(job) {
   const { chain, side, from, amount, wallet, key } = job;
   await kyberRoute(job); // Checked before anything is spent on an approval.
-  if ((await allowance(chain, from, wallet.address, EVM_ROUTER)) < amount) {
-    // For exactly this amount, so nothing is left open for later.
-    const hash = await sendEvm(wallet.id, chain, { to: from, data: approveData(EVM_ROUTER, amount) }, `${key}-approve`);
-    const ok = await waitForTx(chain, hash, wallet.address, { timeoutMs: job.waitMs });
-    if (!ok?.ok) return fail("the network did not confirm the token approval in time; nothing was traded");
+  const open = await allowance(chain, from, wallet.address, EVM_ROUTER);
+  if (open < amount) {
+    // For exactly this amount, so nothing is left open for later. USDT on Ethereum refuses a change without a zero in between.
+    const steps = open > 0n && chain === "ethereum" && from === CHAINS.ethereum.usdt ? [0n, amount] : [amount];
+    for (const step of steps) {
+      const hash = await sendEvm(wallet.id, chain, { to: from, data: approveData(EVM_ROUTER, step) }, `${key}-approve${step ? "" : "-0"}`);
+      const ok = await waitForTx(chain, hash, wallet.address, { timeoutMs: job.waitMs });
+      if (!ok?.ok) return fail("the network did not confirm the token approval in time; nothing was traded");
+    }
   }
   const routeSummary = await kyberRoute(job);
   const { data: built } = await call(`${KYBER}/${chain}/api/v1/route/build`, {
@@ -194,5 +204,5 @@ async function solanaSwap(job) {
 export async function lookUp({ chain, side, token, hash, address }) {
   const c = CHAINS[chain];
   const [from, to] = side === "BUY" ? [c.usdc, token] : [token, c.usdc];
-  return outcome({ from, to }, hash, await txResult(chain, hash, address));
+  return outcome({ chain, from, to }, hash, await txResult(chain, hash, address));
 }

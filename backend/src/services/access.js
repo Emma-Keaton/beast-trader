@@ -21,6 +21,24 @@ export async function setBlocked(deviceId, on) {
   cache.clear();
 }
 
+/** People the admin lets use real money while it is being tried out. Everyone else has practice money. */
+const TESTERS = "testers";
+export const MAX_TESTERS = 20;
+const invited = new TtlCache({ max: 1, staleMs: 10 * 60_000, name: "testers" });
+export const testers = () => invited.fetch(TESTERS, async () => (await loadState(TESTERS)) ?? {}, 15_000);
+export const isTester = async (deviceId) => isAdmin(deviceId) || Object.hasOwn(await testers(), deviceId);
+
+/** @returns why it could not be done, or null */
+export async function setTester(deviceId, on) {
+  const now = { ...((await loadState(TESTERS)) ?? {}) };
+  if (on && !Object.hasOwn(now, deviceId) && Object.keys(now).length >= MAX_TESTERS) return `All ${MAX_TESTERS} places are taken. Remove somebody first.`;
+  if (on) now[deviceId] ??= new Date().toISOString();
+  else delete now[deviceId];
+  await saveState(TESTERS, now);
+  invited.clear();
+  return null;
+}
+
 export const BLOCKED = "This account has been blocked.";
 
 export async function refuseBlocked(req, res, next) {

@@ -129,7 +129,7 @@ export function SetupChecklist({ proven }: { proven: boolean }) {
   const steps = [
     { label: "Let the AI practise until it makes a profit", done: proven, to: "/ai" },
     { label: "Choose how much risk to take", done: limits, to: "/account/rules" },
-    { label: "Connect an exchange or a trading wallet", done: Boolean(wallet?.connected) || exchange, to: "/account" },
+    { label: "Create your Beast wallet and add money", done: Boolean(wallet?.connected) || exchange, to: "/account/wallet" },
     { label: "Switch to real money", done: mode === "live", to: "/account/rules" },
   ];
   if (steps.every((s) => s.done)) return null;

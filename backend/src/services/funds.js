@@ -1,6 +1,6 @@
 /**
  * Everything a person owns where this app can see it: every connected exchange,
- * the trading wallet on every chain, and wallets they linked.
+ * the Beast wallet on every chain, and wallets they linked.
  *
  * This is the only place balances are added up, so every page shows the same
  * total. Each coin is counted where it lies, so a coin Beast bought is counted
@@ -22,7 +22,7 @@ const DOLLARS = new Set(["USD", "USDT", "USDC"]);
 const sum = (rows, f) => rows.reduce((t, r) => t + (f(r) || 0), 0);
 
 /** What coins cost on one exchange, or on Binance for exchanges without an open price list. */
-async function pricesOn(id) {
+export async function pricesOn(id) {
   const own = await cache.fetch(`prices:${id}`, async () => Object.fromEntries((await venueTickers(id)).filter((t) => t.bid > 0).map((t) => [t.symbol, t.bid])), 60_000).catch(() => null);
   if (own) return own;
   return cache.fetch("prices:all", async () => {
@@ -53,18 +53,18 @@ async function onExchange(deviceId, id, { balanceOf, pricesOf }) {
   return source(about, { free_usd: b.balances.find((x) => x.asset === "USDT")?.free ?? 0, assets: b.balances.map((x) => asset(x.asset, x.total, prices[x.asset])) });
 }
 
-/** The trading wallet, one entry per chain that holds something or can't be read. */
+/** The Beast wallet, one entry per chain that holds something or can't be read. */
 async function inTradingWallet(settings, held, { prices, priceOf, walletOf }) {
   const rows = await walletOf({ solana: walletFor(settings, "solana").address, evm: walletFor(settings, "base").address });
   return (await Promise.all(rows.map(async (r) => {
     const c = CHAINS[r.chain];
-    const about = { id: `wallet:${r.chain}`, kind: "wallet", label: `Trading wallet on ${c.label}`, address: walletFor(settings, r.chain).address, chain: r.chain };
+    const about = { id: `wallet:${r.chain}`, kind: "wallet", label: `Beast wallet on ${c.label}`, address: walletFor(settings, r.chain).address, chain: r.chain };
     if (r.usdc === null || r.native === null) return source(about, null);
     const coins = await Promise.all(held.filter((o) => o.chain === r.chain).map(async (o) => {
       const price = await priceOf(o).catch(() => null);
       return { symbol: o.symbol, amount: Number(o.qty), value_usd: cents(price > 0 ? Number(o.qty) * price : Number(o.notional_usd)) };
     }));
-    return source(about, { free_usd: r.usdc, assets: [asset("USDC", r.usdc), asset(c.native, r.native, prices[c.native]), ...coins] });
+    return source(about, { free_usd: r.usdc, assets: [asset("USDC", r.usdc), asset("USDT", r.usdt ?? 0), asset(c.native, r.native, prices[c.native]), ...coins] });
   }))).filter((s) => !s.ok || s.assets.length || s.chain === "solana");
 }
 

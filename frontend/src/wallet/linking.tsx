@@ -93,7 +93,7 @@ export function LinkWallet({ view, reload }: Props) {
               <input id="link-cap" className="input tnum" inputMode="decimal" autoComplete="off" value={cap} onChange={(e) => setCap(e.target.value.replace(/[^\d.]/g, ""))} />
             </div>
           </div>
-          <p className={cap && !ok ? "text-red-700 dark:text-red-300" : "muted-caption text-xs"}>From ${view.linkCap.min} to ${view.linkCap.max.toLocaleString("en-US")}. It is a total, not a daily amount. What a trade earns stays in your trading wallet.</p>
+          <p className={cap && !ok ? "text-red-700 dark:text-red-300" : "muted-caption text-xs"}>From ${view.linkCap.min} to ${view.linkCap.max.toLocaleString("en-US")}. It is a total, not a daily amount. What a trade earns stays in your Beast wallet.</p>
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
             <button type="submit" className="btn-primary" disabled={busy || !ok}>{busy ? "Preparing" : "Link my wallet"}</button>
             <Help topic="link" label="How does this work?" />
@@ -102,7 +102,7 @@ export function LinkWallet({ view, reload }: Props) {
       )}
 
       <ConfirmModal open={Boolean(dropping)} title="Unlink this wallet?" confirmLabel="Unlink" cancelLabel="Keep it" busy={busy} onCancel={() => setDropping("")} onConfirm={() => void drop()}
-        body={<p>Beast stops using it at once. Coins already bought stay in your trading wallet and are still watched.</p>} />
+        body={<p>Beast stops using it at once. Coins already bought stay in your Beast wallet and are still watched.</p>} />
     </div>
   );
 }

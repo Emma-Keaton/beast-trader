@@ -7,6 +7,7 @@ import { everyRow, getSettings } from "../store.js";
 import { riskOf } from "./executor.js";
 import { funds } from "./funds.js";
 import { limitsFor } from "./gate.js";
+import { guardView, perTradeUsd } from "./guard.js";
 import { priceNow } from "./lab.js";
 import { arbitrageOf, practiceAccount, practiceCash, priced, valueOf } from "./practiceAccount.js";
 
@@ -14,12 +15,12 @@ const money = (n) => Number(n.toFixed(2));
 const sum = (rows, field) => rows.reduce((t, o) => t + (Number(o[field]) || 0), 0);
 const modeOf = (settings) => (settings?.trading_mode === "live" ? "live" : "paper");
 
-/** The most one trade may use, before looking at what is free. */
-export function maxTradeUsd(settings, venue) {
+/** The most one trade may use, before looking at what is free. `total` is all the person's real money. */
+export function maxTradeUsd(settings, venue, total) {
   const mode = modeOf(settings);
   const limit = limitsFor(settings ?? {}, mode, venue).maxOrderUsd;
   if (mode === "paper") return limit;
-  return Math.min(limit, settings?.max_order_usd ?? Infinity, config.maxOrderUsd);
+  return Math.min(limit, settings?.max_order_usd ?? Infinity, config.maxOrderUsd, Number.isFinite(total) ? perTradeUsd(total) : Infinity);
 }
 
 async function realAccount(deviceId, settings, { priceOf, fundsOf }) {
@@ -53,6 +54,7 @@ async function realAccount(deviceId, settings, { priceOf, fundsOf }) {
     unpriced: rows.length - now.length,
     limits: null,
     free: all.free,
+    guard: await guardView(deviceId, settings, all),
   };
 }
 
@@ -67,7 +69,7 @@ export async function portfolio(deviceId, { priceOf = priceNow, fundsOf = funds 
   const most = (venue) => {
     const room = limitsFor(settings, mode, venue).maxTotalExposureUsd - risk.exposureUsd;
     const cash = mode === "live" ? (free[venue] ?? Infinity) : account.cash_usd;
-    return Math.max(0, Math.floor(Math.min(maxTradeUsd(settings, venue), room, cash) * 100) / 100);
+    return Math.max(0, Math.floor(Math.min(maxTradeUsd(settings, venue, account.value_usd), room, cash) * 100) / 100);
   };
   return { mode, connected: true, ...shown, max_trade_usd: { cex: most("cex"), dex: most("dex") } };
 }
@@ -75,9 +77,12 @@ export async function portfolio(deviceId, { priceOf = priceNow, fundsOf = funds 
 export const tooSmall = (amount) => (typeof amount === "number" && amount >= 5 ? null : "The smallest trade is $5.");
 
 /** Why an amount the person typed can't be used, or null. */
-export async function amountProblem(deviceId, settings, amount, venue) {
+export async function amountProblem(deviceId, settings, amount, venue, { fundsOf = funds } = {}) {
   if (tooSmall(amount)) return tooSmall(amount);
-  const most = maxTradeUsd(settings, venue);
+  const total = modeOf(settings) === "live" ? (await fundsOf(deviceId, settings).catch(() => null))?.total_usd : undefined;
+  const share = Number.isFinite(total) ? perTradeUsd(total) : Infinity;
+  const most = maxTradeUsd(settings, venue, total);
+  if (amount > most && most === share) return `One trade can use up to a tenth of your money, which is $${share.toFixed(2)} now.`;
   if (amount > most) return `Your trading rules allow up to $${most.toLocaleString("en-US", { maximumFractionDigits: 2 })} in one trade.`;
   if (modeOf(settings) === "paper" && amount > (await practiceCash(deviceId, settings))) return "You don't have that much practice money free.";
   return null;

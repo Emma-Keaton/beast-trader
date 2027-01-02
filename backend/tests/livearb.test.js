@@ -5,6 +5,7 @@ import { liveArbitrageEnabled } from "../src/services/executor.js";
 import { commonAmount } from "../src/services/exchange.js";
 import { forget } from "../src/services/lab.js";
 import { resumeArbitrage, tradeGap } from "../src/services/livearb.js";
+import { invite, rich } from "./helpers.js";
 import { encryptSecret, findRows, getSettings, insertRow, putSettings, updateWhere } from "../src/store.js";
 
 config.telegram.botToken = "";
@@ -19,14 +20,14 @@ const book = (bid, ask) => ({ bids: [[bid, 1e6]], asks: [[ask, 1e6]] });
 async function person(extra = {}) {
   const id = `real-arb-${++n}-${Date.now()}`;
   const key = () => ({ apiKey: encryptSecret("k", id), apiSecret: encryptSecret("s", id) });
-  await putSettings(id, { trading_mode: "live", trade_authority: "auto", real_arbitrage: true, risk_level: 50, exchanges: { okx: key(), kucoin: key() }, ...extra });
-  return id;
+  await putSettings(id, { trading_mode: "live", trade_authority: "auto", real_arbitrage: true, risk_level: 50, exchanges: { okx: key(), kucoin: key() }, arb: { total_usd: 1000, symbol: "GAPB", home: "kucoin", away: "okx", stock: { kucoin: 500, okx: 0 }, paid_usd: 500 }, ...extra });
+  return invite(id);
 }
 /** A pretend pair of exchanges. `fill(order)` says what each order does. */
 function market({ fill = (o) => ({ status: "filled", filled: o.amount, price: o.price }), usdt = 500, coins = 500, books = { okx: book(0.99, 1), kucoin: book(1.02, 1.03) }, fills = { ok: true, amount: 0 } } = {}) {
   const sent = [];
   return {
-    sent,
+    sent, fundsOf: rich(),
     fetchBalance: async (_d, v) => ({ ok: true, balances: v === "okx" ? [{ asset: "USDT", free: usdt }] : [{ asset: "GAPB", free: coins }] }),
     placeOrder: async (_d, venue, o, opts) => { sent.push({ venue, ...o, max: opts.maxSlippage }); return { ok: true, ...fill({ venue, ...o }, sent.length) }; },
     fetchFills: async () => fills,
@@ -94,6 +95,10 @@ test("it stays inside the person's limits and balances", async () => {
   assert.ok((await size({ usdt: 40 })) <= 40);
   assert.ok((await size({ coins: 30 })) <= 30);
   assert.ok((await size({}, { max_order_usd: 25 })) <= 25);
+  assert.ok((await size({}, { arb: { total_usd: 60, symbol: "GAPB", stock: { kucoin: 500 } } })) <= 30, "half of what they chose");
+  assert.ok((await size({}, { arb: { total_usd: 1000, symbol: "GAPB", stock: { kucoin: 20 } } })) <= 20, "the person's own coins are left alone");
+  assert.equal(await size({}, { arb: { total_usd: 1000, symbol: "OTHER", stock: { kucoin: 500 } } }), 0);
+  assert.equal(await size({ books: { okx: book(0.99, 1), kucoin: book(1.005, 1.01) } }), 0, "four fees and a margin have to fit in the gap");
   for (const m of [{ usdt: 3 }, { coins: 2 }, { books: { okx: book(0.99, 1), kucoin: book(1.001, 1.01) } }, { books: { okx: book(0.99, 1), kucoin: book(1.3, 1.31) } }]) assert.equal(await size(m), 0, JSON.stringify(m));
   // Coins another strategy bought are waiting for their own stop, so they are not for sale here.
   const id = await person();

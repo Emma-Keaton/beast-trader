@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { Check, Minus } from "lucide-react";
 import { api, type DeviceSettings, type RiskResult } from "../../lib/api";
 import { useAppState } from "../../lib/state";
@@ -18,7 +19,7 @@ function Checks({ readiness }: { readiness: Readiness }) {
       {readiness.checks.map((c) => (
         <li key={c.name} className="flex items-start gap-2">
           {c.passed ? <Check size={16} className="mt-0.5 shrink-0 text-green-500" aria-label="Done" /> : <Minus size={16} className="mt-0.5 shrink-0 text-amber-500" aria-label="Still needed" />}
-          <span className="first-letter:uppercase">{c.detail}</span>
+          <span><span className="block first-letter:uppercase">{c.detail}</span>{!c.passed && (c.name === "backup_email" || c.name === "enough_money") && <Link to="/account/wallet" className="font-semibold text-brand-700 underline dark:text-brand-300">Open your Beast wallet</Link>}</span>
         </li>
       ))}
     </ul>
@@ -28,8 +29,8 @@ function Checks({ readiness }: { readiness: Readiness }) {
 const FundingAdvice = () => (
   <>
     <li>Only fund what you can afford to lose. Keep the rest somewhere Beast can't reach.</li>
-    <li>Set limits you are comfortable with: the most in one trade, and the daily loss that stops trading.</li>
-    <li>Check in often. To stop, choose Ask me first or go back to practice money.</li>
+    <li>One trade uses at most a tenth of your money. Beast stops buying for the day after losing 5%, and pauses until you agree to go on after losing 20%.</li>
+    <li>Check in often. To stop, switch off Let Beast trade on the Home page. You can also sell everything there.</li>
   </>
 );
 
@@ -96,7 +97,7 @@ export default function Rules() {
               }}
               options={[
                 { value: "paper", title: "Practice money", hint: "Real prices, pretend money. Good for testing a tip source, even after you have gone live." },
-                { value: "live", title: "Real money", hint: "Places real orders on your exchange or trading wallet." },
+                { value: "live", title: "Real money", hint: "Places real orders on your exchange or Beast wallet." },
               ]}
             />
             {live && ready?.open === false && <p role="alert" className="rounded-control bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">Real money is closed for the whole app right now, so nothing new is bought. Coins you already hold are still sold at their stop loss or target.</p>}
@@ -125,7 +126,7 @@ export default function Rules() {
             <Help topic="live" label="Compare these" />
           </Card>
 
-          {ready && <Card className="px-5 py-4"><RealArbitrage r={ready.real_arbitrage} busy={busy} onChange={(on) => run(async () => setS(await api.saveSettings({ real_arbitrage: on })))} /></Card>}
+          {ready && <Card className="px-5 py-4"><RealArbitrage r={ready.real_arbitrage} /></Card>}
 
           <Card className="p-5">
             <h2 id="risk-label" className="font-display font-bold">How much risk?</h2>
@@ -140,6 +141,7 @@ export default function Rules() {
                 ["Only acts when this sure", `${Math.round(risk.profile.minConfidence * 100)}%`],
               ].map(([k, v]) => <div key={k}><dt className="text-xs text-slate-500 dark:text-slate-400">{k}</dt><dd className="tnum font-semibold">{v}</dd></div>)}
             </dl>
+            <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">With real money, one trade also never uses more than a tenth of what you have.</p>
             {!live && <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">Practice follows these too. With a practice balance above $1,000, the amounts grow with it.</p>}
             {risk.profile.sector === "aggressive" && <p className="mt-3 text-sm text-red-700 dark:text-red-300">Most people lose money at this level. It doesn't make Beast smarter, it only puts more at stake.</p>}
             {!risk.chosen && <button type="button" className="btn-secondary mt-4" disabled={busy} onClick={saveRisk}>Use these limits</button>}
@@ -161,7 +163,7 @@ export default function Rules() {
             <p>Beast will buy and sell day and night without asking, even when the app is closed. It can use:</p>
             <ul className="list-disc space-y-1 pl-5">
               <li>{exchange ? "the exchange you connected" : "your exchange, once you connect one"}</li>
-              <li>{wallet?.connected ? <>your trading wallet, on {wallet.chains.map((c) => c.label).join(", ")}</> : "your trading wallet, once it is set up, on every chain Beast supports"}</li>
+              <li>{wallet?.connected ? <>your Beast wallet, on {wallet.chains.map((c) => c.label).join(", ")}</> : "your Beast wallet, once it is set up, on every chain Beast supports"}</li>
             </ul>
             <p>On each chain it can only spend the USDC you put there. A chain with no money is left alone.</p>
             <ul className="list-disc space-y-1 pl-5"><FundingAdvice /></ul>

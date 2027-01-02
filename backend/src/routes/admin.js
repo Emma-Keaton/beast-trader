@@ -6,7 +6,9 @@
 import { Router } from "express";
 import { ah } from "./index.js";
 import { rateLimit } from "../core/ratelimit.js";
-import { isAdmin, record, setBlocked } from "../services/access.js";
+import { isAdmin, record, setBlocked, setTester } from "../services/access.js";
+import { DAILY, createFeeWallet, feeWalletView, setDailyLimit } from "../services/onchain/feewallet.js";
+import { walletEnabled } from "../services/onchain/wallet.js";
 import { decisions, overview, trades, users } from "../services/admin.js";
 import { JOBS, alertAdmins, pauseJob, runJob } from "../services/jobs.js";
 import { clearStops, setKillSwitch, stops } from "../services/safety.js";
@@ -90,17 +92,36 @@ const USER = {
   practice: (id) => editSettings(id, (s) => ({ ...s, trading_mode: "paper" })),
   autopilot_off: (id) => editSettings(id, (s) => ({ ...s, autopilot: false })),
   autopilot_on: (id) => editSettings(id, (s) => ({ ...s, autopilot: true })),
+  tester_on: (id) => setTester(id, true),
+  tester_off: (id) => setTester(id, false),
 };
-/** Real money can be switched off for somebody, never on. */
+/** Real money can be allowed for somebody, or switched off. Only they can switch it on. */
 adminRouter.post("/users/:id", ah(async (req, res) => {
   const { id } = req.params;
   const { action } = req.body ?? {};
   if (!Object.hasOwn(USER, String(action))) return res.status(400).json({ error: `action must be one of: ${Object.keys(USER).join(", ")}` });
   if (action === "block" && isAdmin(id)) return res.status(400).json({ error: "You can't block yourself." });
   if (!(await findRows("device_settings", { device_id: id }, { limit: 1 })).length) return res.status(404).json({ error: "no such user" });
-  await USER[action](id);
+  const done = await USER[action](id);
+  if (action === "tester_on" && done) return res.status(409).json({ error: done });
   await record(req.deviceId, `user:${action}`, id);
   res.json({ ok: true });
+}));
+
+/** The wallet that pays new people's first network fee. The admin funds it; it can only send small, fixed amounts. */
+adminRouter.get("/fee-wallet", ah(async (_req, res) => res.json({ enabled: walletEnabled(), ...(await feeWalletView()) })));
+adminRouter.post("/fee-wallet", ah(async (req, res) => {
+  if (!walletEnabled()) return res.status(503).json({ error: "Set up the wallet service first. The steps are in the setup guide." });
+  await createFeeWallet();
+  await record(req.deviceId, "fee_wallet:create", null);
+  res.json({ enabled: true, ...(await feeWalletView()) });
+}));
+adminRouter.put("/fee-wallet", ah(async (req, res) => {
+  const usd = req.body?.daily_usd;
+  if (!(typeof usd === "number" && usd >= DAILY.min && usd <= DAILY.max)) return res.status(400).json({ error: `Choose a daily limit from $${DAILY.min} to $${DAILY.max}.` });
+  if (!(await setDailyLimit(usd))) return res.status(404).json({ error: "There is no fee wallet yet." });
+  await record(req.deviceId, "fee_wallet:limit", null, { usd });
+  res.json({ enabled: true, ...(await feeWalletView()) });
 }));
 
 adminRouter.put("/strategies/:id", ah(async (req, res) => {

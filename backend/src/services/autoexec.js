@@ -20,6 +20,7 @@ import { sizeFor } from "./evidence.js";
 import { followed, freshPicks, standings } from "./lab.js";
 import { choiceOf } from "./performers.js";
 import { checkPrerequisites, liveReadiness } from "./gate.js";
+import { GUARD, purchaseCap } from "./guard.js";
 import { planOrder, executeOrder, liveTradingEnabled, riskOf, settleOrder } from "./executor.js";
 import { alertOrder, alertProposal } from "./tradealerts.js";
 import { findRows, getSettings, insertRow } from "../store.js";
@@ -87,7 +88,13 @@ export async function considerPick({ deviceId, pick, settings, snapshotFn = mark
 
   const strategy = STRATEGIES[pick.strategy] ?? (await standings()).find((s) => s.id === pick.strategy) ?? { name: "AI strategy", plain: "" };
   const risk = riskProfile(Number.isFinite(settings?.risk_level) ? settings.risk_level : 50);
-  const budget = Math.min(profile.maxNotionalUsd, risk.maxOrderUsd, settings?.max_order_usd ?? Infinity);
+  let budget = Math.min(profile.maxNotionalUsd, risk.maxOrderUsd, settings?.max_order_usd ?? Infinity);
+  if (mode === "live") {
+    const { cap, free } = await purchaseCap(deviceId, settings, chain === "cex" ? "cex" : "dex", chain);
+    // Most people keep money in one place. The others are passed over without a word.
+    if (free === undefined || (free !== null && free < GUARD.minTradeUsd)) return { action: "skipped", reasons: [`you have no money to trade with on ${profile.label}`], quiet: true };
+    budget = Math.min(budget, cap ?? Infinity, free ?? Infinity);
+  }
   const plan = planOrder(
     snapshot,
     {
@@ -99,8 +106,12 @@ export async function considerPick({ deviceId, pick, settings, snapshotFn = mark
       model: pick.strategy,
       basis: "strategy",
     },
-    { ...settings, trading_mode: mode, max_order_usd: budget * sizeFor(pick.evidence ?? { flow: 0 }) },
+    { ...settings, trading_mode: mode, max_order_usd: budget * sizeFor(pick.evidence ?? { flow: 0 }), ...(mode === "live" ? { min_order_usd: 0.01 } : {}) },
   );
+  // A small account's tenth is already the smallest trade there is, so being less sure can't shrink it further.
+  if (mode === "live" && plan && plan.notional_usd < GUARD.minTradeUsd && budget >= GUARD.minTradeUsd) {
+    Object.assign(plan, { notional_usd: GUARD.minTradeUsd, qty: Number((GUARD.minTradeUsd / plan.limit_price).toFixed(8)) });
+  }
   if (!plan || plan.notional_usd < 5) return { action: "skipped", reasons: ["position too small to be worth the fee"] };
   Object.assign(plan, { strategy: pick.strategy, lab_trade_id: pick.id, probability: pick.probability, features: pick.features, due_at: pick.due_at });
 

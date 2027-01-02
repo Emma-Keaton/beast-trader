@@ -16,7 +16,7 @@ const API_URL = (import.meta.env.VITE_API_URL as string | undefined) || "";
 
 export interface LinkRequest {
   chain: { key: string; label: string; kind: "solana" | "evm"; id: number | null; native: string; nativeDecimals: number; usdc: string; usdcDecimals: number; rpc: string; tx: string };
-  /** The trading wallet that gets the allowance. */
+  /** The Beast wallet that gets the allowance. */
   spender: string;
   cap_usd: number;
 }
@@ -25,7 +25,7 @@ export interface LinkReady extends LinkRequest {
   native: number;
   has_account: boolean;
   cap_raw: string;
-  /** Fee coin to send along, so the trading wallet can pay the network. */
+  /** Fee coin to send along, so the Beast wallet can pay the network. */
   fees_raw: string;
   fees: number;
   open_account: boolean;

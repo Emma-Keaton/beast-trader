@@ -8,7 +8,7 @@ import { Card, cx } from "./ui";
 
 const GROUPS = [
   { kind: "exchange", title: "Exchanges" },
-  { kind: "wallet", title: "Trading wallet" },
+  { kind: "wallet", title: "Beast wallet" },
   { kind: "linked", title: "Your own wallets" },
 ] as const;
 

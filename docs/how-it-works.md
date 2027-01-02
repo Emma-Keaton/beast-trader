@@ -100,9 +100,9 @@ trade, because the prices would be gone. A price gap is bought and sold at the s
 appears under Finished trades and in the balance straight away. They don't count towards unlocking real money.
 
 **With real money** (`services/livearb.js`): built for price gaps, and closed until the admin opens it
-(see [Safety](#safety)). Each person then switches it on for themselves, under Trading rules, and the strategy must be Proven. It needs USDT on the exchange that buys and the
-coin on the one that sells, because a transfer takes longer than a gap lasts. It sells coins the
-person already holds and buys the same amount back. Both orders go out together, at prices where
+(see [Safety](#safety)). Each person then starts it for themselves, and the strategy must be Proven. It needs USDT on the exchange that buys and the
+coin on the one that sells, because a transfer takes longer than a gap lasts. It only trades the
+coins Beast bought for this, and a gap must also cover the cost of evening out both sides. Both orders go out together, at prices where
 even the worst fill covers the fees. If only one side fills, the difference is traded back at once.
 If that fails, or an exchange doesn't answer, it stops for that person and tells them. Futures
 fees stay on practice money: they need a futures account, which the app doesn't connect to.
@@ -289,19 +289,30 @@ disappear before a stop loss works. An unknown amount in the pool counts as too 
 | Ethereum | $500,000 | $25 | 25% or 4 |
 
 **Money cannot be withdrawn by the app.** There is no code that withdraws from an exchange,
-and keys should be made with withdrawals off. The trading wallet belongs to the user; the
+and keys should be made with withdrawals off. The Beast wallet belongs to the user; the
 server's key can only swap in it and bring in USDC from a wallet its owner linked, rules Privy
-enforces. Each user has their own rules, because they name that user's trading wallet as the
+enforces. Each user has their own rules, because they name that user's Beast wallet as the
 only place USDC may go. The app never asks for a seed phrase.
 
 **Linked wallets.** A person can keep their money in Phantom, MetaMask or another wallet and
-sign one approval there: a spending allowance for their trading wallet, in USDC, on one
+sign one approval there: a spending allowance for their Beast wallet, in USDC, on one
 network, up to an amount they choose ($5,000 at most). Before a purchase Beast draws only
-what the trading wallet lacks; the coin and the proceeds stay in the trading wallet. The page
+what the Beast wallet lacks; the coin and the proceeds stay in the Beast wallet. The page
 that opens inside the other wallet has no sign-in. It gets an encrypted pass that lasts 15
 minutes, and the link counts only once the allowance is seen on the chain. Anyone who
 approves somebody else's link lets that account spend their USDC, so the page warns about it
 first and the limit is kept low.
+
+**Limits on real money** (`services/guard.js`), on top of the trading rules a person picks:
+
+- only the admin and up to 20 testers the admin allows may use it
+- it starts at $50, and $200 on Ethereum, because the smallest trade is $5
+- one purchase uses at most a tenth of everything the person has connected
+- buying stops for the day after a loss of 5%, and until they agree to go on after 20%
+- a backup email must exist before the Beast wallet can trade
+
+Losses are counted on finished trades. Switching Beast off stops purchases, and open trades are still
+watched. **Sell everything** pauses it and turns every coin back into dollars.
 
 **Keys** are encrypted with a key made from `JWT_SECRET`, never logged, and never sent back to
 the browser. The database's `service_role` key passes every row rule, so it stays on the server.
@@ -315,8 +326,9 @@ if it did not exist.
 - **Status:** stop or resume trading, clear safety stops, switch a strategy off for all.
 - **Jobs:** when each last ran and what it did, run now, pause. A Telegram message arrives
   when a job fails three times in a row. The job that sells at stop losses can't be paused.
-- **Users:** autopilot, move to practice, block. A blocked person's open trades still close.
-  Nobody can be moved to real money from here.
+- **Users:** allow real money for up to 20 testers, autopilot, move to practice, block. A blocked
+  person's open trades still close. Nobody can be moved to real money from here.
+- **Fees:** the fee wallet's addresses, balances, payments and daily limit.
 - **Activity:** recent trades, the AI's decisions with reasons, and every admin action.
 
 Keys and wallet details are never shown. Opening real-money trading is a switch here, for everyone at once.
@@ -324,26 +336,43 @@ Keys and wallet details are never shown. Opening real-money trading is a switch 
 ## Trading by itself
 
 With real money, a person can let Beast trade without asking. It then trades on the connected
-exchange and on every chain where the trading wallet holds USDC or a linked wallet allows it, day and night. The app says
+exchange and on every chain where the Beast wallet holds USDC or a linked wallet allows it, day and night. The app says
 so before it is switched on, and tells people to fund only what they can afford to lose. The
 trading rules, the wallet's daily limit and the need for a proven strategy still apply.
 
 ## Everything in one balance
 
-`/api/funds` adds up every connected exchange (all coins, not only USDT), the trading wallet
+`/api/funds` adds up every connected exchange (all coins, not only USDT), the Beast wallet
 on each chain and each linked wallet. Home and Account show the total, and it opens to show
 every place and coin. Each coin is counted where it lies, so one Beast bought is counted once.
 An account that can't be read is named and left out of the total. With real money on, the
 balance on Home and in `/api/portfolio` comes from the same place. Practice money is never
 added to it.
 
+## The Beast wallet, step by step
+
+One tap signs in with Telegram, makes the wallet and gives the permission. A backup email is the
+second way in. Then the page asks where the money is now (an exchange, a wallet, or no crypto yet)
+and shows one small step at a time. The place is kept in the database, and Beast sends a reminder
+when somebody stops halfway. People can save their private keys, and add an authenticator code
+for withdrawals, which doesn't touch Beast's own trades.
+
+**Network fees.** Every swap costs a little of the network's own coin. `services/walletcare.js`
+looks every two minutes. When enough money has arrived, the admin's fee wallet
+(`services/onchain/feewallet.js`) sends that person their first fee, once per network. From then
+on Beast swaps a little of their USDC for the fee coin when it runs low. It also turns USDT into
+USDC, which every trade is paid in. If the fee wallet is empty or at its limit, the money
+waits untouched and the page says the wallet is being made ready. On networks the fee wallet
+doesn't hold, people are asked to send a little fee coin themselves.
+
 ## Setting up arbitrage
 
-Practice arbitrage needs nothing. For real money, **Account, Arbitrage** checks the person's own
-accounts: two of Binance, OKX, KuCoin and Bybit connected, at least $20 of USDT on one, at
-least $20 of a coin on another, trading by itself switched on, and the strategy Proven. It
-also lists which coins had gaps most often in the last 30 days and where they would have to be
-held. Each exchange has its own steps and a link to its key page. For Binance the app makes
+Practice arbitrage needs nothing. For real money, **Account, Price gaps between exchanges** asks
+for two of Binance, OKX, KuCoin and Bybit, with at least $25 of USDT on each. The person sets the
+most it can use and taps Start. Beast shows the coin with the most gaps between those two in the
+last 30 days, the amount and the risk, and buys it with no more than half (`services/arbstart.js`).
+Later it evens out both sides by trading on each. If the strategy isn't Proven or the
+admin hasn't opened it, Start only puts the person on a list, and they get a message. Each exchange has its own steps and a link to its key page. For Binance the app makes
 the secret half of the key itself, because Binance's ordinary keys can only read unless they
 are tied to a fixed server address.
 

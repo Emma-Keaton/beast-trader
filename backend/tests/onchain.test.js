@@ -19,6 +19,7 @@ import { base58, checkSolana, readTransaction } from "../src/services/onchain/sw
 import { tokenRisks } from "../src/services/onchain/tokencheck.js";
 import { exitReason, managePositions } from "../src/services/onchain/trade.js";
 import { newKey } from "../scripts/privy-setup.js";
+import { invite } from "./helpers.js";
 
 const server = newKey();
 const identity = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
@@ -43,7 +44,7 @@ let w;
 beforeEach(() => {
   process.env.LIVE_TRADING_ENABLED = "true";
   w = {
-    balances: { [CHAINS.base.usdc.toLowerCase()]: 100_000_000n, [TOKEN.toLowerCase()]: 0n },
+    balances: { [CHAINS.base.usdc.toLowerCase()]: 200_000_000n, [TOKEN.toLowerCase()]: 0n },
     native: 10n ** 17n, allowance: 0n, rate: 2n, usdOut: "19.9", router: EVM_ROUTER, recipient: EVM.address,
     risk: SAFE, receipts: {}, sent: [], privyDown: false, noReceipt: false, solSigned: [], executeFails: false,
   };
@@ -145,11 +146,11 @@ function solRpc({ method }) {
   return { meta: { err: null, preTokenBalances: [row(RECORDED.inputMint, RECORDED.inAmount)], postTokenBalances: [row(RECORDED.outputMint, 500_000_000)] } };
 }
 
-const LIVE = { trading_mode: "live", trade_authority: "auto", risk_level: 90, trading_wallet: { evm: EVM, solana: SOL } };
+const LIVE = { trading_mode: "live", trade_authority: "auto", risk_level: 90, trading_wallet: { evm: EVM, solana: SOL, backup: true } };
 async function user(extra = {}) {
   const d = crypto.randomUUID().replace(/-/g, "");
   await putSettings(d, { ...LIVE, ...extra });
-  return d;
+  return invite(d);
 }
 const plan = (o = {}) => ({ symbol: "BRETT", chain: "base", venue: "dex", side: "BUY", token_mint: TOKEN, qty: 40, notional_usd: 20, limit_price: 0.5, stop_loss: 0.45, take_profit: 0.6, confidence: 0.9, model_basis: "rules", mode: "live", ...o });
 const mine = async (d) => (await findRows("orders", { device_id: d }, { limit: 50 }));
@@ -219,7 +220,7 @@ test("nothing is spent when a check fails", async () => {
 });
 
 test("refused without a wallet, an address, permission, or with the server switch off", async () => {
-  assert.match((await executeOrder(await user({ trading_wallet: undefined }), plan())).note, /set up your trading wallet/);
+  assert.match((await executeOrder(await user({ trading_wallet: undefined }), plan())).note, /set up your Beast wallet/);
   assert.match((await executeOrder(await user(), plan({ token_mint: null }))).note, /no contract address/);
   assert.match((await executeOrder(await user({ trade_authority: "approve" }), plan())).note, /nobody confirmed/);
   assert.match((await executeOrder(await user({ trading_mode: "paper" }), plan(), { confirmedByUser: true })).note, /real money must be switched on/);
@@ -289,10 +290,14 @@ test("Solana: checks the transaction, and finds the result even when the reply i
   assert.throws(() => checkSolana(tx.toString("base64"), SOL), /does not match/);
 });
 
+const post0 = (...a) => ask(...a);
 test("connecting proves the user, the wallet and the exact permission", async () => {
   const token = (claims = {}, opts = {}) => jwt.sign({ sid: "s", ...claims }, identity.privateKey, { algorithm: "ES256", keyid: "k1", issuer: "privy.io", audience: "app", subject: "did:privy:1", expiresIn: 60, ...opts });
   const wallet = (chain_type, x) => ({ type: "wallet", chain_type, wallet_client_type: "privy", wallet_index: 0, ...x });
   w.accounts = [wallet("ethereum", EVM), wallet("solana", SOL), { type: "telegram", telegram_user_id: "42" }];
+  for (const path of ["rules", "connect"]) assert.match((await post0("tg:42", `/wallet/${path}`, { accessToken: token() })).body.error, /invited testers/);
+  await invite("tg:42");
+  await invite("tg:7");
   const post = async (device, path, body, method = "POST") => {
     const r = await realFetch(`${base}/api${path}`, { method, headers: { "content-type": "application/json", authorization: `Bearer ${issueToken(device)}` }, body: body && JSON.stringify(body) });
     return { status: r.status, body: await r.json() };
@@ -315,11 +320,18 @@ test("connecting proves the user, the wallet and the exact permission", async ()
   assert.equal(ok.status, 200, ok.body.error);
   assert.equal(ok.body.wallet.evm, EVM.address);
 
+  assert.equal(ok.body.wallet.backup, false);
+  w.accounts.push({ type: "email", address: "someone@example.com" });
+  assert.equal((await post("tg:42", "/wallet/backup", { accessToken: token() })).body.wallet.backup, true);
+  assert.ok(!JSON.stringify(await getSettings("tg:42")).includes("example.com"), "only the fact is kept");
+  w.accounts.pop();
+  assert.equal((await post("tg:42", "/wallet/backup", { accessToken: token() })).body.wallet.backup, false, "and it is checked again each time");
+
   const view = await post("tg:42", "/wallet", undefined, "GET");
   assert.equal(view.body.connected, true);
   assert.ok(!JSON.stringify(view.body).includes("secret") && !JSON.stringify(view.body).includes("wallet-auth"));
   const seen = await post("tg:7", "/wallet/balances", { solana: SOL.address, evm: EVM.address });
-  assert.deepEqual(seen.body.find((b) => b.chain === "base"), { chain: "base", usdc: 100, native: 0.1, ready: true });
+  assert.deepEqual(seen.body.find((b) => b.chain === "base"), { chain: "base", usdc: 200, usdt: 0, native: 0.1, ready: true });
   assert.equal((await post("tg:7", "/wallet/balances", { evm: "0xnot-an-address" })).body[0].usdc, null);
   const transfer = (to = SOL.address) => post("tg:42", "/wallet/solana-transfer", { to });
   assert.deepEqual((await transfer()).body, { blockhash: "hash", lastValidBlockHeight: 9 });
@@ -353,7 +365,7 @@ test("confirming a proposal places it once, and not after the price has moved", 
 test("the permission allows swaps and nothing else", () => {
   const mine = policiesFor({ evm: EVM.address, solana: SOL.address });
   assert.ok(!/personal_sign|signMessage|exportPrivateKey|"\*"/.test(JSON.stringify(mine)));
-  // Money may only ever move into this person's own trading wallet.
+  // Money may only ever move into this person's own Beast wallet.
   const moves = Object.values(mine).flatMap((p) => p.rules).filter((r) => /transfer/i.test(JSON.stringify(r)));
   assert.equal(moves.length, 2);
   const limit = (r, field) => r.conditions.find((c) => c.field === field);
@@ -401,9 +413,9 @@ test("linking a wallet counts only once the chain shows the allowance, and the p
   const ready = (await ask(null, "/link/prepare", { token, owner: OWN })).body;
   assert.deepEqual([ready.usdc, ready.cap_raw, ready.fees_raw], [80, "50000000", "0"]);
   w.native = 0n;
-  assert.ok(BigInt((await ask(null, "/link/prepare", { token, owner: OWN })).body.fees_raw) > 0n, "an empty trading wallet is topped up for fees");
+  assert.ok(BigInt((await ask(null, "/link/prepare", { token, owner: OWN })).body.fees_raw) > 0n, "an empty Beast wallet is topped up for fees");
   w.native = 10n ** 17n;
-  assert.equal((await ask(null, "/link/prepare", { token, owner: EVM.address })).status, 400, "not the trading wallet itself");
+  assert.equal((await ask(null, "/link/prepare", { token, owner: EVM.address })).status, 400, "not the Beast wallet itself");
 
   assert.equal((await ask(null, "/link/confirm", { token, owner: OWN })).body.done, false);
   assert.equal((await getSettings(d)).linked_wallets, undefined);
@@ -424,13 +436,13 @@ test("a purchase draws only what is missing from the linked wallet, and stays in
   const linked = { linked_wallets: [{ chain: "base", address: OWN, cap_usd: 50, linked_at: "now" }] };
   const usdc = CHAINS.base.usdc.toLowerCase();
   w.balances[usdc] = 5_000_000n;
-  w.own = 80_000_000n;
+  w.own = 180_000_000n; // one trade may use a tenth of everything
   w.allowed = 50_000_000n;
   const o = await executeOrder(await user(linked), plan());
   assert.equal(o.status, "filled_live", o.note);
   assert.equal(w.drawn, 15_000_000n, "$5 was already there, so $15 was drawn");
   assert.equal(w.sent[0].to, CHAINS.base.usdc);
-  assert.equal(w.sent[0].data.slice(74, 138), pad(EVM.address).slice(2), "into the trading wallet");
+  assert.equal(w.sent[0].data.slice(74, 138), pad(EVM.address).slice(2), "into the Beast wallet");
 
   for (const [own, allowed, why] of [[80_000_000n, 2_000_000n, /nearly used up/], [80_000_000n, 0n, /used up, or you removed it/], [1_000_000n, 50_000_000n, /linked wallet has \$1\.00/]]) {
     Object.assign(w, { own, allowed, drawn: 0n, sent: [] });
@@ -443,7 +455,7 @@ test("a purchase draws only what is missing from the linked wallet, and stays in
   Object.assign(w, { own: 80_000_000n, allowed: 50_000_000n, noReceipt: true });
 });
 
-test("the Solana draw is one token transfer that only the trading wallet signs", () => {
+test("the Solana draw is one token transfer that only the Beast wallet signs", () => {
   const own = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
   const t = readTransaction(drawTransaction({ owner: own, wallet: SOL.address, amount: 15_000_000n, blockhash: own }));
   assert.deepEqual([t.payer, t.signers, t.instructions.length, t.instructions[0].program], [SOL.address, 1, 1, TOKEN_PROGRAM]);

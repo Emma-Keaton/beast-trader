@@ -54,7 +54,7 @@ export const config = {
     timeoutMs: Number(process.env.LLM_TIMEOUT_MS || 4000),
   },
   /**
-   * Trading wallets for on-chain coins. All five come from `npm run privy:setup`;
+   * Beast wallets for on-chain coins. All five come from `npm run privy:setup`;
    * with any missing, on-chain trades stay in practice mode.
    */
   privy: {

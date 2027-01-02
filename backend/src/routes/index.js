@@ -34,7 +34,10 @@ import { marketSnapshot, crossCheck } from "../services/snapshot.js";
 import { clientHealth } from "../core/http.js";
 import { research } from "../services/research.js";
 import { executeOrder, planOrder, liveArbitrageEnabled, liveExitsEnabled, liveTradingEnabled, settleOrder } from "../services/executor.js";
+import { TOTAL, planStart, sellStock, startArbitrage, stopArbitrage } from "../services/arbstart.js";
 import { resumeArbitrage } from "../services/livearb.js";
+import { goOn } from "../services/guard.js";
+import { sellEverything } from "../services/sellall.js";
 import { manualRefresh, runOnce } from "../services/poller.js";
 import { modelInfo } from "../ml/registry.js";
 import { paperStats } from "../ml/paper.js";
@@ -600,6 +603,7 @@ deviceRouter.put("/settings", ah(async (req, res) => {
   const current = (await getSettings(req.deviceId)) || {};
   if (incoming.real_arbitrage === true) {
     if (!liveArbitrageEnabled()) return res.status(409).json({ error: "Arbitrage with real money is not open in this app yet. It uses practice money." });
+    if (!current.arb) return res.status(409).json({ error: "Tap Start under Price gaps between exchanges. Beast first shows which coin it would buy." });
     await resumeArbitrage(req.deviceId);
   }
   // `trading_mode` is deliberately NOT in this whitelist. It used to be, which
@@ -701,7 +705,43 @@ deviceRouter.get("/funds", perUser(30), ah(async (req, res) => {
   res.json(shown);
 }));
 
-deviceRouter.get("/arbitrage/setup", perUser(30), ah(async (req, res) => res.json(await arbitrageSetup(req.deviceId))));
+deviceRouter.get("/arbitrage/setup", perUser(30), ah(async (req, res) => res.json({ ...(await arbitrageSetup(req.deviceId)), total: TOTAL })));
+/** Shows the coin, the amount and the exchanges. Nothing is bought. */
+deviceRouter.get("/arbitrage/plan", perUser(20), ah(async (req, res) => res.json(await planStart(req.deviceId, Number(req.query.total)))));
+deviceRouter.post("/arbitrage/start", perUser(6), ah(async (req, res) => {
+  const { total_usd, agreed } = req.body ?? {};
+  const { status = 200, ...body } = await startArbitrage(req.deviceId, { total_usd, agreed });
+  res.status(status).json(body);
+}));
+/** Stopping is always allowed. `sell` also turns the coins Beast bought back into dollars. */
+deviceRouter.post("/arbitrage/stop", perUser(6), ah(async (req, res) => {
+  if (req.body?.sell !== true) {
+    await stopArbitrage(req.deviceId);
+    return res.json({ stopped: true });
+  }
+  const blocked = await sellingBlocked();
+  if (blocked) return res.status(409).json({ error: blocked });
+  res.json({ stopped: true, ...(await sellStock(req.deviceId)) });
+}));
+
+const sellingBlocked = async () => {
+  if (!liveExitsEnabled()) return "Real money is switched off for the whole app, so nothing can be sold from here. You can still move your money out yourself.";
+  const safety = await syncSafety();
+  return !safety.ok || safety.exitsHalted ? "Trading is paused for everyone right now. You can still move your money out yourself." : null;
+};
+/** Stop buying and turn every coin Beast bought with real money back into dollars. */
+deviceRouter.post("/sell-everything", perUser(3), ah(async (req, res) => {
+  if (req.body?.confirm !== true) return res.status(400).json({ error: "Selling everything has to be confirmed." });
+  const blocked = await sellingBlocked();
+  if (blocked) return res.status(409).json({ error: blocked });
+  res.json(await sellEverything(req.deviceId));
+}));
+/** They saw what was lost and want Beast to buy again. */
+deviceRouter.post("/go-on", ah(async (req, res) => {
+  if (req.body?.confirm !== true) return res.status(400).json({ error: "This has to be confirmed." });
+  await goOn(req.deviceId);
+  res.json({ ok: true });
+}));
 
 /** Forget an exchange's keys. Coins bought there stay on the exchange, but the app can no longer sell them. */
 deviceRouter.delete("/exchanges/:id", ah(async (req, res) => {
@@ -824,7 +864,7 @@ deviceRouter.post("/proposals/:id/confirm", ah(async (req, res) => {
  *      confirmation cannot be bypassed by a client that renders no dialog, and
  *      so it is recorded in the request rather than assumed.
  *   3. Every `liveReadiness()` check passing — model promoted, breaker closed,
- *      an exchange or trading wallet connected, risk limits set.
+ *      an exchange or Beast wallet connected, risk limits set.
  *
  * Failure returns the full check list rather than a bare false, so the UI can
  * show what is missing instead of "could not go live".

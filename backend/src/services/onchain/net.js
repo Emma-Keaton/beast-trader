@@ -1,4 +1,4 @@
-/** Small JSON client and chain reads for the trading wallet. */
+/** Small JSON client and chain reads for the Beast wallet. */
 import crypto from "node:crypto";
 import { config } from "../../config.js";
 import { CHAINS } from "./chains.js";

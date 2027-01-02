@@ -13,8 +13,8 @@ It starts in practice mode. No strategy here is known to make money: read
 - **AI**: strategies that trade on paper, learn from the results and replace themselves only with
   something better, two kinds of arbitrage, and new strategies it writes itself, with ideas from people's own AI models if they connect one. It also turns tips from Telegram channels into orders.
 - **Trades**: what is open and what is finished, in practice and with real money.
-- **Account**: all balances in one total, exchange keys, arbitrage set-up, a trading wallet
-  for on-chain coins that can draw on your own wallet, limits and help.
+- **Account**: all balances in one total, exchange keys, price gaps between exchanges, and the Beast
+  wallet: one tap to create, step-by-step funding, limits and help.
 
 ## How it is built
 

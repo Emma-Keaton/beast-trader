@@ -90,7 +90,7 @@ export default function LinkPage({ token }: { token: string }) {
           <dl className="space-y-3">
             <div><dt className="font-semibold">Network</dt><dd>{ask.chain.label}</dd></div>
             {!removing && <div><dt className="font-semibold">Most Beast can use</dt><dd>{usd(ask.cap_usd)} of USDC in total. After that you link again.</dd></div>}
-            <div><dt className="font-semibold">Trading wallet</dt><dd className="break-all font-mono text-xs">{ask.spender}</dd></div>
+            <div><dt className="font-semibold">Beast wallet</dt><dd className="break-all font-mono text-xs">{ask.spender}</dd></div>
           </dl>
           {!mine ? (
             <>
@@ -110,8 +110,8 @@ export default function LinkPage({ token }: { token: string }) {
               {!removing && (
                 <ul className="list-disc space-y-1 pl-5">
                   <li>{ready.chain.kind === "evm" && ready.fees > 0 ? "Your wallet asks twice: once for the allowance, once to send a little for network fees." : "Your wallet asks you once."}</li>
-                  {ready.fees > 0 && <li>{Number(ready.fees.toPrecision(3))} {ready.chain.native} goes to your trading wallet to pay network fees.</li>}
-                  <li>It may warn you about an allowance. That is what this is, so check that the amount and the trading wallet match.</li>
+                  {ready.fees > 0 && <li>{Number(ready.fees.toPrecision(3))} {ready.chain.native} goes to your Beast wallet to pay network fees.</li>}
+                  <li>It may warn you about an allowance. That is what this is, so check that the amount and the Beast wallet match.</li>
                 </ul>
               )}
               {poor ? <p role="alert" className="text-amber-800 dark:text-amber-300">{poor}</p> : (

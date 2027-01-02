@@ -54,7 +54,7 @@ export default function WalletPage() {
   return (
     <div className="animate-fade-up max-w-3xl space-y-5">
       <div>
-        <PageHead id="wallet" back={{ to: "/account", label: "Account" }} title="Trading wallet" intro="A separate wallet for on-chain coins. You own it, and Beast Trader can only swap in it." />
+        <PageHead id="wallet" back={{ to: "/account", label: "Account" }} title="Beast wallet" intro="You put money in, Beast trades it for you. It belongs to you, and Beast can't send your money away." />
         <div className="mt-1 flex flex-wrap gap-x-5">
           <Help topic="setup" label="How it works" />
           <Help topic="safety" label="Is it safe?" />
@@ -78,7 +78,7 @@ export default function WalletPage() {
           </Suspense>
         </Boundary>
       ) : (
-        <Empty title="Trading wallets are not switched on yet" hint="Practice trading works as normal, and you can connect an exchange under Account." />
+        <Empty title="Beast wallets are not switched on yet" hint="Practice trading works as normal, and you can connect an exchange under Account." />
       )}
     </div>
   );

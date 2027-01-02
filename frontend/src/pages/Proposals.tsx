@@ -108,7 +108,7 @@ export default function ProposalsPage() {
                   {p.note && <p className="mt-2 text-xs text-alpha">Not placed last time: {p.note}</p>}
                   <div className="mt-4 flex flex-wrap items-center gap-2">
                     {needsWallet ? (
-                      <Link to="/account/wallet" className="btn-primary">Set up my trading wallet</Link>
+                      <Link to="/account/wallet" className="btn-primary">Set up my Beast wallet</Link>
                     ) : (
                       <button type="button" className="btn-primary" disabled={busy} onClick={() => setAsk({ kind: "confirm", p })}>Confirm</button>
                     )}
@@ -129,7 +129,7 @@ export default function ProposalsPage() {
           ask?.kind === "confirm" ? (
             <>
               {ask.p.mode === "live" ? (
-                <p>{verb(ask.p)} {ask.p.notional_usd != null && `$${fmtUsd(Number(ask.p.notional_usd))} of `}{ask.p.symbol} {onChain(ask.p) ? `from your trading wallet on ${chainName(ask.p.chain)}` : "on your exchange"}. You can lose this money.</p>
+                <p>{verb(ask.p)} {ask.p.notional_usd != null && `$${fmtUsd(Number(ask.p.notional_usd))} of `}{ask.p.symbol} {onChain(ask.p) ? `from your Beast wallet on ${chainName(ask.p.chain)}` : "on your exchange"}. You can lose this money.</p>
               ) : <p>This uses {ask.p.notional_usd != null ? `$${fmtUsd(Number(ask.p.notional_usd))} of ` : ""}your practice money. No real order is sent.</p>}
               <p>The app checks the price again first and stops if it has moved more than 2%. It can take a minute.</p>
             </>

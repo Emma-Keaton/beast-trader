@@ -40,8 +40,8 @@ export default function Account() {
         <div className="mb-3"><FundsCard /></div>
         <Card className="divide-y divide-slate-200 overflow-hidden dark:divide-slate-800">
           <Row to="/account/exchanges" icon={KeyRound} title="Exchanges" hint={exchanges?.length ? `Connected: ${exchanges.join(", ")}` : "For well-known coins, on an account you already have"} />
-          <Row to="/account/wallet" icon={Wallet} title="Trading wallet" hint={wallet?.connected ? "Connected" : "For newer on-chain coins that exchanges don't sell"} />
-          <Row to="/account/arbitrage" icon={ArrowLeftRight} title="Arbitrage" hint="Profit from price differences between two exchanges" />
+          <Row to="/account/wallet" icon={Wallet} title="Beast wallet" hint={!wallet?.connected ? "One tap to create. Add money and let Beast trade" : !wallet.backup ? "Add your backup email" : wallet.care.waiting.length ? "We're getting your wallet ready" : "Ready"} />
+          <Row to="/account/arbitrage" icon={ArrowLeftRight} title="Price gaps between exchanges" hint="Needs two exchanges. Practising for everyone until it's ready" />
         </Card>
         <p className="muted-caption mt-2 text-xs">You can use one, both, or neither. Practice needs neither.</p>
       </section>

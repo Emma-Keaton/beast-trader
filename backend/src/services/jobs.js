@@ -1,5 +1,5 @@
 /** Scheduled work, callable from a timer (long-running host) or a request (Vercel). */
-import { activeDevices, devicesWithWatchlist, loadState, saveState, insertNew, updateWhere } from "../store.js";
+import { activeDevices, devicesWithWatchlist, everyRow, loadState, saveState, insertNew, updateWhere } from "../store.js";
 import { config } from "../config.js";
 import { esc, sendMessage } from "../core/telegramApi.js";
 import { blockedUsers } from "./access.js";
@@ -16,7 +16,9 @@ import { syncSafety } from "./safety.js";
 import { warmExchange } from "./exchange.js";
 import { loadBoard, saveBoard } from "../ml/scoreboard.js";
 import { liveArbitrageEnabled, liveTradingEnabled } from "./executor.js";
-import { tradeGaps } from "./livearb.js";
+import { evenOut, tradeGaps } from "./livearb.js";
+import { tellWaiting } from "./arbstart.js";
+import { careForAll } from "./walletcare.js";
 import { managePositions } from "./onchain/trade.js";
 import { manageExchangePositions } from "./exchangePositions.js";
 import { closePractice } from "./practice.js";
@@ -104,7 +106,14 @@ export const JOBS = {
     const [copies] = opened.length
       ? await Promise.all([each((d) => copyArbitrage(d, opened)), liveArbitrageEnabled() ? each(async (d) => { real += await tradeGaps(d, opened); }) : null])
       : [{ devices: 0 }];
+    // Afterwards, so a coin is never moved away from under a gap that was just found.
+    if (liveArbitrageEnabled()) await each((d) => evenOut(d));
     return { real, opened: opened.length, ended, coins: view.gaps.coins, exchanges: view.gaps.exchanges, problems, ...copies };
+  },
+  /** Looks after everyone's Beast wallet: arrivals, network fees, USDT and reminders. */
+  wallets: async () => {
+    const r = await careForAll({ each: (fn, people) => eachDevice(fn, { width: 4, devices: async () => people }), tellAdmins: alertAdmins });
+    return { ...r, told: await tellWaiting(await everyRow("device_settings", {}, { order: "device_id.asc" })) };
   },
   /** Looks after the AI models people connected, and asks each for new rules once a week. */
   ideas: () => collectIdeas(),
@@ -122,7 +131,7 @@ const LEASE_MS = 330_000;
 const SHARED_LEASE = { autoexec: "strategies", improve: "strategies" };
 
 /** How often each job is expected, in minutes. The timetable itself is supabase/cron.sql. */
-const EVERY_MIN = { signals: 1, flow: 1, positions: 1, arbitrage: 2, poll: 2, dex: 10, autoexec: 10, improve: 360, daily: 1440, ideas: 1440 };
+const EVERY_MIN = { signals: 1, flow: 1, positions: 1, arbitrage: 2, wallets: 2, poll: 2, dex: 10, autoexec: 10, improve: 360, daily: 1440, ideas: 1440 };
 const FAILS_BEFORE_ALERT = 3;
 
 const pausedJobs = async () => (await loadState("jobs_paused")) ?? [];

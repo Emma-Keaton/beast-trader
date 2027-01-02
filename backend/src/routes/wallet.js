@@ -1,4 +1,4 @@
-/** The trading wallet: set-up, balances, limits and positions. */
+/** The Beast wallet: set-up, balances, limits and positions. */
 import { Router } from "express";
 import { config } from "../config.js";
 import { editSettings, findRows, getSettings } from "../store.js";
@@ -7,8 +7,12 @@ import { capabilities } from "../services/capabilities.js";
 import { liveExitsEnabled, liveTradingEnabled } from "../services/executor.js";
 import { syncSafety } from "../services/safety.js";
 import { CAP, confirmLink, linkedBalances, prepareLink, startLink, unlink } from "../services/onchain/linked.js";
-import { DAILY_LIMIT, balances, connectWallet, publicWallet, walletConfig, walletEnabled, walletRules } from "../services/onchain/wallet.js";
+import { DAILY_LIMIT, balances, connectWallet, noteBackup, publicWallet, walletConfig, walletEnabled, walletRules } from "../services/onchain/wallet.js";
 import { isEvmAddress, isSolanaAddress } from "../services/onchain/chains.js";
+import { paidChains } from "../services/onchain/feewallet.js";
+import { careState } from "../services/walletcare.js";
+import { isTester } from "../services/access.js";
+import { GUARD } from "../services/guard.js";
 import { rpc } from "../services/onchain/net.js";
 import { closePosition, openPositions } from "../services/onchain/trade.js";
 
@@ -39,6 +43,11 @@ walletRouter.get("/wallet", ah(async (req, res) => {
     positions: await openPositions(req.deviceId),
     linked: await linkedBalances(connected ? settings : null),
     linkCap: CAP,
+    invited: await isTester(req.deviceId),
+    start_usd: GUARD.startUsd,
+    start_usd_ethereum: GUARD.ethereumUsd,
+    fees_paid_on: walletEnabled() ? await paidChains() : [],
+    care: connected ? await careState(req.deviceId) : { waiting: [], ready: [] },
   });
 }));
 
@@ -66,13 +75,35 @@ walletRouter.post("/wallet/solana-transfer", perUser(12), ah(async (req, res) =>
 }));
 
 const withSignIn = (fn) => ah(async (req, res) => {
-  if (!walletEnabled()) return res.status(503).json({ error: "Trading wallets are not switched on for this app yet." });
+  if (!walletEnabled()) return res.status(503).json({ error: "Beast wallets are not switched on for this app yet." });
   const token = req.body?.accessToken;
   if (typeof token !== "string" || token.length > 4000) return res.status(400).json({ error: "Please sign in to your wallet first." });
   answer(res, await fn(req.deviceId, token));
 });
 walletRouter.post("/wallet/rules", perUser(10), withSignIn(walletRules));
 walletRouter.post("/wallet/connect", perUser(10), withSignIn(connectWallet));
+/** After the person added or removed a backup email. The wallet service is asked; the browser's word is not enough. */
+walletRouter.post("/wallet/backup", perUser(10), withSignIn(noteBackup));
+
+/** They say they saved their keys, which ends the reminders. The keys themselves never come here. */
+walletRouter.post("/wallet/keys-saved", ah(async (req, res) => {
+  const settings = await editSettings(req.deviceId, (s) => (s.trading_wallet ? { ...s, trading_wallet: { ...s.trading_wallet, keys_saved: true } } : null));
+  res.json({ wallet: publicWallet(settings) });
+}));
+
+const ROUTES = ["exchange", "wallet", "none"];
+/** Where they are in adding money, so they can go on later and be reminded once or twice. */
+walletRouter.put("/wallet/funding", ah(async (req, res) => {
+  const { from, step, exchange = null, chain = null } = req.body ?? {};
+  if (from === null) {
+    await editSettings(req.deviceId, ({ funding: _gone, ...s }) => s);
+    return res.json({ funding: null });
+  }
+  const short = (v) => v === null || (typeof v === "string" && /^[a-z]{1,20}$/.test(v));
+  if (!ROUTES.includes(from) || !Number.isInteger(step) || step < 0 || step > 20 || !short(exchange) || !short(chain)) return res.status(400).json({ error: "that is not a step" });
+  const s = await editSettings(req.deviceId, (now) => ({ ...now, funding: { from, step, exchange, chain, at: new Date().toISOString(), reminded: now.funding?.reminded ?? 0 } }));
+  res.json({ funding: s.funding });
+}));
 
 /** Link the person's own wallet: they sign once there, and trades may then draw USDC from it up to their cap. */
 walletRouter.post("/wallet/link", perUser(10), ah(async (req, res) => answer(res, await startLink(req.deviceId, req.body ?? {}))));

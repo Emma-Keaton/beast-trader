@@ -6,7 +6,7 @@
  * coins away, message signing and key export.
  *
  * Each user gets their own rules, because one names their own address: USDC from
- * a wallet they linked may only ever move into their own trading wallet.
+ * a wallet they linked may only ever move into their own Beast wallet.
  *
  * What they cannot express is stated so nobody relies on it: they do not cap a
  * trade's size on Solana, or prove who receives a swap's output. `trade.js`
@@ -46,7 +46,7 @@ const noCoins = cond("ethereum_transaction", "value", "lte", "0x0");
 export const RULES_VERSION = 1;
 const usdcContracts = Object.values(CHAINS).filter((c) => c.kind === "evm").map((c) => c.usdc);
 
-/** The rules for one person's two trading wallets. Rule names may have 50 characters at most. */
+/** The rules for one person's two Beast wallets. Rule names may have 50 characters at most. */
 export const policiesFor = ({ evm, solana }) => ({
   ethereum: {
     version: "1.0", name: "Beast Trader: swap only (EVM)", chain_type: "ethereum",

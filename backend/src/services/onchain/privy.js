@@ -1,5 +1,5 @@
 /**
- * Privy: holds the trading wallets and signs with the permission a user granted.
+ * Privy: holds the Beast wallets and signs with the permission a user granted.
  * The user owns the wallet; this server is an extra signer limited by `policy.js`.
  */
 import crypto from "node:crypto";
@@ -67,6 +67,7 @@ export async function userWallets(userId) {
     evm: pick(embedded("ethereum")),
     solana: pick(embedded("solana")),
     telegramId: accounts.find((a) => a.type === "telegram")?.telegram_user_id ?? null,
+    hasEmail: accounts.some((a) => a.type === "email"),
   };
 }
 
@@ -80,11 +81,23 @@ export async function hasPermission(walletId, policy) {
   return Boolean(policy) && mine.length === 1 && mine[0].override_policy_ids?.length === 1 && mine[0].override_policy_ids[0] === policy;
 }
 
-export async function sendEvm(walletId, chain, { to, data }, idempotencyKey) {
+/**
+ * A wallet of the app's own. The owner key, which is not on this server, can do
+ * anything with it. This server may only do what `policy` allows.
+ */
+export async function createWallet(chainType, policy, idempotencyKey) {
+  const { policyOwnerId, signerId } = config.privy;
+  const w = await privy("/v1/wallets", { method: "POST", idempotencyKey, body: { chain_type: chainType, owner_id: policyOwnerId, additional_signers: [{ signer_id: signerId, override_policy_ids: [policy] }] } });
+  if (!w?.id || !w?.address) throw new Error("the wallet service did not return a wallet");
+  return { id: w.id, address: w.address };
+}
+
+/** @param tx `value` is an amount of the network's own coin, in hex. Trades never send any. */
+export async function sendEvm(walletId, chain, { to, data, value = "0x0" }, idempotencyKey) {
   const { id, caip2 } = CHAINS[chain];
   const r = await privy(`/v1/wallets/${walletId}/rpc`, {
     method: "POST", signed: true, idempotencyKey,
-    body: { method: "eth_sendTransaction", caip2, chain_type: "ethereum", params: { transaction: { to, data, value: "0x0", chain_id: id } } },
+    body: { method: "eth_sendTransaction", caip2, chain_type: "ethereum", params: { transaction: { to, ...(data ? { data } : {}), value, chain_id: id } } },
   });
   return r.data.hash;
 }

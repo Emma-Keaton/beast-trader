@@ -21,7 +21,7 @@ export function Steps({ items }: { items: ReactNode[] }) {
   );
 }
 
-const WalletLink = ({ children = "Open the Trading wallet page" }: { children?: ReactNode }) => (
+const WalletLink = ({ children = "Open your Beast wallet" }: { children?: ReactNode }) => (
   <Link to="/account/wallet" className="font-semibold text-brand-600 underline dark:text-brand-300">{children}</Link>
 );
 
@@ -31,41 +31,58 @@ export const TOPICS = {
     title: "Set up real trading, step by step",
     body: (
       <>
-        <p>Beast trades on-chain coins from a separate trading wallet. Your own wallet, such as Phantom or MetaMask, stays yours: you either let Beast use a set amount from it, or send money over.</p>
+        <p>You put money in a wallet of your own, and Beast trades it for you. There are four steps, and you can stop after any of them and go on later.</p>
         <Steps
           items={[
-            <><strong>Create your trading wallet.</strong> Continue with Telegram on the Trading wallet page. There is nothing to install and no recovery phrase to write down.</>,
-            <><strong>Connect it to Beast Trader.</strong> Give the app permission to swap coins. It cannot send your money to anyone.</>,
-            <><strong>Add money.</strong> Link your own wallet with one approval and choose the most Beast may use. Or send USDC to your trading wallet from any wallet or exchange.</>,
-            <><strong>Go live.</strong> Choose whether you confirm each trade or let the app trade alone, then switch from practice to real money under Trading rules.</>,
+            <><strong>Create your Beast wallet.</strong> One tap, with your Telegram account. Nothing to install and no recovery phrase.</>,
+            <><strong>Add a backup email.</strong> It gets you back to your money if you lose Telegram.</>,
+            <><strong>Add money.</strong> Say where your money is now, and the page shows you each step. Beast needs at least $50.</>,
+            <><strong>Let Beast trade.</strong> Choose how careful it is, then switch from practice to real money.</>,
           ]}
         />
-        <WalletLink>Start on the Trading wallet page</WalletLink>
+        <WalletLink />
       </>
     ),
   },
   wallet: {
-    title: "What is a trading wallet?",
+    title: "What is a Beast wallet?",
     body: (
       <>
-        <p>A second wallet, only for Beast Trader. It is made by a company called Privy and belongs to you. Think of it as a prepaid card: you load what you are willing to trade with, and the rest of your money stays where it is.</p>
-        <p>Phantom and MetaMask ask you to approve every trade by hand, so an app can't trade inside them while you sleep. This wallet can, because you give permission once. Linked to your own wallet, it takes the dollars a trade needs from there by itself.</p>
-        <p>You can take your money out, copy the private key into another wallet, or cancel the permission whenever you like.</p>
+        <p>A wallet only for trading with Beast, and it belongs to you. Think of it as a prepaid card: you load what you are willing to trade with, and the rest of your money stays where it is.</p>
+        <p>In wallets such as Phantom and MetaMask you approve every trade by hand, so nothing can trade there while you sleep. Here you give permission once.</p>
+        <p>You can take your money out, save your private keys, or stop Beast whenever you like.</p>
+      </>
+    ),
+  },
+  backup: {
+    title: "How do I keep my money safe?",
+    body: (
+      <>
+        <Steps
+          items={[
+            <><strong>Your Telegram account</strong> opens the wallet. Turn on two-step verification in Telegram's privacy settings.</>,
+            <><strong>Your backup email</strong> is the second way in. If you lose Telegram, sign in with a code sent to that email.</>,
+            <><strong>Your private keys</strong> work even without Telegram, email or Beast. Save both, for Solana and for the other networks, under Withdraw and wallet options. Keep them offline or in a password manager.</>,
+          ]}
+        />
+        <p>Anyone who has your keys can take everything. Beast never asks for them, and nobody from Beast ever will.</p>
+        <p>You can also add a lock: a code from an authenticator app before money leaves.</p>
       </>
     ),
   },
   safety: {
-    title: "What can the app do with my money?",
+    title: "What can Beast do with my money?",
     body: (
       <>
         <p className="font-semibold text-slate-800 dark:text-slate-100">It can</p>
-        <p>Swap coins inside your trading wallet, within the daily limit you set.</p>
-        <p>If you linked your own wallet, bring USDC from it into your trading wallet, up to the amount you approved.</p>
+        <p>Swap coins inside your Beast wallet, within the daily limit you set.</p>
+        <p>If you linked your own wallet, bring USDC from it into your Beast wallet, up to the amount you approved.</p>
         <p className="font-semibold text-slate-800 dark:text-slate-100">It cannot</p>
-        <p>Send your coins to another address, see your private key, or touch anything else in a wallet you linked. Privy enforces this, not us.</p>
+        <p>Send your coins to another address, see your private key, or touch anything else in a wallet you linked. The company that runs the wallet service enforces this, not us.</p>
+        <p className="font-semibold text-slate-800 dark:text-slate-100">Limits on losses</p>
+        <p>One trade uses at most a tenth of your money. Beast stops buying for the day after losing 5%, and pauses until you agree to go on after losing 20%. Prices can jump, so a loss can end up a little larger than that.</p>
         <p className="font-semibold text-slate-800 dark:text-slate-100">The risk that remains</p>
         <p>Trades can lose money, including all of it. If someone broke into our server they still could not send your coins away, but they could make bad swaps. Keep only what you can afford to lose in this wallet.</p>
-        <p>Nobody from Beast Trader will ever ask for a private key, password or recovery phrase.</p>
       </>
     ),
   },
@@ -73,15 +90,11 @@ export const TOPICS = {
     title: "How do I add money?",
     body: (
       <>
-        <p>Your trading wallet needs two things on the network you want to trade on:</p>
-        <Steps
-          items={[
-            <><strong>USDC</strong>, a coin that stays at about $1. Every trade is paid for with it, and sales come back as USDC.</>,
-            <><strong>A little of the network's own coin</strong> to pay network fees: SOL on Solana, ETH on Base, Arbitrum and Ethereum, BNB on BNB Chain, POL on Polygon, AVAX on Avalanche.</>,
-          ]}
-        />
-        <p><strong>The network must match on both sides.</strong> USDC on Base and USDC on Solana are different coins. If you send on the wrong network the app cannot trade with it, and it may be lost.</p>
-        <p>Send a few dollars first. When it shows up, send the rest.</p>
+        <p>Send <strong>USDT or USDC</strong> to your Beast wallet. Both are coins that stay at about $1. Beast turns USDT into USDC by itself, and every sale comes back as USDC.</p>
+        <p><strong>The network must match on both sides.</strong> A network is the road the money travels on. If you copy your Solana address here, choose Solana where you send from. Money sent on another network may be lost.</p>
+        <p><strong>Send a small test first.</strong> When it shows up, send the rest.</p>
+        <p><strong>Network fees</strong> are small charges that the network itself takes, paid in its own coin. On networks where the page says "handled by Beast", we pay the first one and Beast then swaps a few cents of your dollars whenever more is needed. On the others, send a little of that coin too.</p>
+        <p><strong>Why $50?</strong> The smallest trade is $5, and Beast never puts more than a tenth of your money into one.</p>
       </>
     ),
   },
@@ -89,15 +102,15 @@ export const TOPICS = {
     title: "Linking your own wallet",
     body: (
       <>
-        <p>You sign one approval in your own wallet. The network then lets your trading wallet take USDC from it, up to the amount you chose and no more.</p>
+        <p>You sign one approval in your own wallet. The network then lets your Beast wallet take USDC from it, up to the amount you chose and no more.</p>
         <Steps
           items={[
             <>Choose the network and the most Beast may use.</>,
             <>Tap your wallet app. The page opens inside it.</>,
-            <>Connect, check the amount, and approve. A little of the network's coin is sent along for fees if your trading wallet has none. On networks other than Solana that is a second approval.</>,
+            <>Connect, check the amount, and approve. A little of the network's coin is sent along for fees if your Beast wallet has none. On networks other than Solana that is a second approval.</>,
           ]}
         />
-        <p><strong>After that it is automatic.</strong> When Beast buys, it takes what the trade needs from your wallet. The coin, and the money when it is sold, stay in your trading wallet, and you can withdraw them whenever you like.</p>
+        <p><strong>After that it is automatic.</strong> When Beast buys, it takes what the trade needs from your wallet. The coin, and the money when it is sold, stay in your Beast wallet, and you can withdraw them whenever you like.</p>
         <p><strong>It covers USDC on one network.</strong> Other coins in your wallet can't be touched. Link again for another network.</p>
         <p><strong>To stop it,</strong> press Unlink and approve the removal. You can also cancel it inside your wallet, where it is called an allowance, approval or connected app.</p>
         <p>Your wallet may show a warning, because dishonest websites use allowances too. Only approve a link you made yourself, and never one that somebody sent you.</p>
@@ -105,13 +118,13 @@ export const TOPICS = {
     ),
   },
   arbitrage: {
-    title: "How does arbitrage work?",
+    title: "How do price gaps work?",
     body: (
       <>
         <p>The same coin can cost a little less on one exchange than on another. Beast buys on the cheap one and sells on the dear one at the same moment.</p>
-        <p><strong>An example with made-up numbers:</strong> a coin costs $10.00 on OKX and $10.08 on KuCoin. Beast buys $100 of it on OKX with your USDT, and sells the same number of coins you already hold on KuCoin. You have as many coins as before, and about 80 cents more, less around 20 cents in fees.</p>
-        <p><strong>Why you need coins on one side:</strong> moving a coin between exchanges takes minutes, and a gap lasts seconds. So both sides have to be ready beforehand.</p>
-        <p><strong>What you need:</strong> two connected exchanges, USDT on one, and the coin on the other. The page checks each of these for you.</p>
+        <p><strong>An example with made-up numbers:</strong> a coin costs $10.00 on OKX and $10.08 on KuCoin. Beast buys $100 of it on OKX, and sells the same number of coins on KuCoin. You have as many coins as before, and about 80 cents more, less around 20 cents in fees.</p>
+        <p><strong>Why it holds a coin:</strong> moving a coin between exchanges takes minutes, and a gap lasts seconds. So both sides have to be ready. When you tap Start, Beast shows you the coin and the amount, and buys it with no more than half of what you allow. From then on it evens out both sides by itself.</p>
+        <p><strong>What you need:</strong> two connected exchanges with USDT on both.</p>
         <p><strong>What can go wrong:</strong> one side may go through and the other not. Beast then trades the difference back, which can cost money. And while you hold the coin, its price can fall.</p>
       </>
     ),
@@ -120,18 +133,18 @@ export const TOPICS = {
     title: "What am I agreeing to?",
     body: (
       <>
-        <p>Beast Trader's server gets permission to swap coins in your trading wallet without asking you each time. That is what lets it trade, and sell at your stop loss, when the app is closed.</p>
+        <p>Beast gets permission to swap coins in your Beast wallet without asking you each time. That is what lets it trade, and sell at your stop loss, when the app is closed.</p>
         <p>The permission covers swaps through two well-known services, Jupiter on Solana and KyberSwap on the other networks. The only other thing it allows is bringing in USDC from a wallet you linked. Everything else is refused.</p>
-        <p>It stays until you press <strong>Stop and remove permission</strong> on the Trading wallet page.</p>
+        <p>It stays until you press <strong>Stop and remove permission</strong> on the Beast wallet page.</p>
       </>
     ),
   },
   venue: {
-    title: "Exchange or trading wallet?",
+    title: "Exchange or Beast wallet?",
     body: (
       <>
         <p><strong>An exchange key</strong> trades the big coins listed on exchanges like Binance or Coinbase, using money you already have there.</p>
-        <p><strong>A trading wallet</strong> trades on-chain coins on Solana, Ethereum, Base, BNB Chain, Arbitrum, Polygon and Avalanche. Most new and small coins are only found there.</p>
+        <p><strong>A Beast wallet</strong> trades on-chain coins on Solana, Ethereum, Base, BNB Chain, Arbitrum, Polygon and Avalanche. Most new and small coins are only found there.</p>
         <p>You can set up one or both. The app picks the right one for each coin.</p>
       </>
     ),
@@ -177,7 +190,7 @@ export const TOPICS = {
       <>
         <p><strong>Practice</strong> uses pretend money at real prices. Nothing you own is touched. Everyone starts here.</p>
         <p><strong>Real money, I confirm each trade.</strong> The app suggests, and nothing happens until you press Confirm. Suggestions last 15 minutes.</p>
-        <p><strong>Real money, automatic.</strong> The app buys and sells alone, inside your limits, on your exchange and on every chain where your trading wallet holds USDC. It keeps going while the app is closed, so only fund what you can afford to lose.</p>
+        <p><strong>Real money, automatic.</strong> The app buys and sells alone, inside your limits, on your exchange and on every chain where your Beast wallet holds USDC. It keeps going while the app is closed, so only fund what you can afford to lose.</p>
         <p>Either way, once a coin is bought, the app sells it at its stop loss, target or time limit by itself. That only works while you are in real-money mode with the exchange or wallet connected.</p>
         <p><strong>Real money unlocks</strong> when the AI's own practice trades in your account have made a profit over at least 20 finished trades and 7 days. Even then, only strategies marked Proven use it. A good record is not a promise.</p>
       </>
@@ -189,10 +202,11 @@ export const TOPICS = {
       <>
         <Steps
           items={[
-            <>Sell any open positions so your money is back in USDC.</>,
-            <>On the Trading wallet page choose <strong>Withdraw</strong>, then the network and coin.</>,
+            <>On the Home page tap <strong>Sell everything</strong>, so your money is back in USDC.</>,
+            <>On the Beast wallet page choose <strong>Withdraw</strong>, then the network and coin.</>,
             <>Paste the address from Phantom, MetaMask or your exchange. Check that it is for the same network.</>,
-            <>Check the details and approve. Only you can approve a withdrawal. The app's permission does not cover it.</>,
+            <>Send a small amount first if the address is new to you.</>,
+            <>Check the details and approve. Only you can approve a withdrawal. Beast's permission does not cover it.</>,
           ]}
         />
         <p>Take out USDC first and the network's own coin last, because sending costs a small fee in that coin.</p>

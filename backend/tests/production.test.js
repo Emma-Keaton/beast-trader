@@ -79,7 +79,7 @@ test("live orders are refused without consent, for DEX tokens, and past the caps
     const plan = { symbol: "SOL", side: "BUY", qty: 0.1, notional_usd: 15, limit_price: 150, mode: "live", venue: "cex", model_basis: "signal", confidence: 0.9 };
     const d = await connected();
     assert.match((await executeOrder(d, plan)).note, /nobody confirmed/);
-    assert.match((await executeOrder(d, { ...plan, venue: "dex" }, { confirmedByUser: true })).note, /set up your trading wallet/);
+    assert.match((await executeOrder(d, { ...plan, venue: "dex" }, { confirmedByUser: true })).note, /set up your Beast wallet/);
     await insertRow("orders", { device_id: d, mode: "live", status: "filled_live", notional_usd: 495 });
     await insertRow("orders", { device_id: d, mode: "live", status: "settled", pnl_usd: -60, settled_at: new Date().toISOString() });
     const risk = await liveRisk(d);

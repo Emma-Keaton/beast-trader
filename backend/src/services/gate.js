@@ -17,7 +17,7 @@
  *   1. circuit breaker open?     — the global kill switch
  *   2. sanity: side, amount, symbol
  *   3. mode is live              — paper is the default and stays that way
- *   4. a connected exchange or trading wallet
+ *   4. a connected exchange or Beast wallet
  *   5. the model is promoted     — no unproven model trades on its own
  *   6. position caps and daily loss limit
  *
@@ -35,6 +35,9 @@ import { riskProfile } from "../ml/riskprofile.js";
 import { walletConnected, walletFor } from "./onchain/wallet.js";
 import { practiceCap, practiceScale } from "./practiceAccount.js";
 import { syncSafety } from "./safety.js";
+import { isTester } from "./access.js";
+import { GUARD, moneyChecks, startUsd } from "./guard.js";
+import { funds } from "./funds.js";
 
 const add = (checks, name, passed, detail) => checks.push({ name, passed: Boolean(passed), detail });
 
@@ -164,10 +167,11 @@ export async function checkPrerequisites(ctx) {
     //    per device, so this can only fail closed.
     add(checks, "live_mode", settings.trading_mode === "live", "real money must be switched on under Trading rules");
 
-    // 4. An account to trade with: the trading wallet on-chain, an exchange otherwise.
+    // 4. An account to trade with: the Beast wallet on-chain, an exchange otherwise.
     if (ctx.venue === "dex") {
       const wallet = walletFor(settings, ctx.chain);
-      add(checks, "trading_wallet", Boolean(wallet), wallet ? "your trading wallet is connected" : "set up your trading wallet to trade on-chain coins");
+      add(checks, "trading_wallet", Boolean(wallet), wallet ? "your Beast wallet is connected" : "set up your Beast wallet to trade on-chain coins");
+      if (wallet && !closing) add(checks, "backup_email", settings.trading_wallet?.backup === true, "add a backup email to your Beast wallet first");
     } else {
       add(checks, "exchange_selected", Boolean(exchangeId), "choose which exchange to trade on");
       if (exchangeId) {
@@ -273,6 +277,11 @@ export async function checkPrerequisites(ctx) {
     );
   }
 
+  // Last, because these look at the person's accounts, and only an order that passed the rest needs that.
+  if (intent === "live" && !closing && checks.every((c) => c.passed)) {
+    checks.push(...(await moneyChecks(deviceId, { settings, notionalUsd, chain: ctx.venue === "dex" ? ctx.chain : "cex", byHand: modelBasis === "manual", pair: ctx.pair === true }, { fundsOf: ctx.fundsOf })));
+  }
+
   const failures = checks.filter((c) => !c.passed);
   return { allowed: failures.length === 0, checks, failures, limits };
 }
@@ -294,7 +303,7 @@ function fmt(n) {
  * to the user's money, so it gets its own explicit checklist rather than riding
  * along on per-order checks that a user never sees.
  */
-export async function liveReadiness(deviceId) {
+export async function liveReadiness(deviceId, { fundsOf = funds } = {}) {
   const settings = (await getSettings(deviceId).catch(() => null)) ?? {};
   const checks = [];
 
@@ -326,6 +335,9 @@ export async function liveReadiness(deviceId) {
       : "real-money trading is not open in this app yet",
   );
 
+  const approved = await isTester(deviceId).catch(() => false);
+  add(checks, "approved", approved, approved ? "you are invited to use real money" : "real money is open to invited testers only for now");
+
   // The user has to have seen it work for them, on paper, before real money.
   const practice = await practiceRecord(deviceId).catch(() => null);
   add(
@@ -342,12 +354,24 @@ export async function liveReadiness(deviceId) {
     const c = await readCredentials(deviceId, id).catch(() => null);
     if (c) connected.push(id);
   }
-  if (walletConnected(settings)) connected.push("your trading wallet");
+  if (walletConnected(settings)) connected.push("your Beast wallet");
   add(
     checks,
     "account_connected",
     connected.length > 0,
-    connected.length ? `connected: ${connected.join(", ")}` : "connect an exchange or set up a trading wallet first",
+    connected.length ? `connected: ${connected.join(", ")}` : "connect an exchange or set up a Beast wallet first",
+  );
+
+  if (walletConnected(settings)) {
+    const backup = settings.trading_wallet.backup === true;
+    add(checks, "backup_email", backup, backup ? "your Beast wallet has a backup email" : "add a backup email to your Beast wallet, so you can't lose it");
+  }
+  const total = connected.length ? (await fundsOf(deviceId, settings).catch(() => null))?.total_usd : 0;
+  add(
+    checks,
+    "enough_money",
+    total >= GUARD.startUsd,
+    total >= GUARD.startUsd ? `you have $${total.toFixed(2)} to trade with` : total == null ? "your balance can't be read right now; try again in a minute" : `add at least $${GUARD.startUsd} to trade with ($${startUsd("ethereum")} if you use Ethereum)`,
   );
 
   add(
