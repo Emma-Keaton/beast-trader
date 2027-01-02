@@ -6,7 +6,7 @@ import { judge } from "../src/ml/lab/record.js";
 import { BAR_MS, CHECK_IDS, WARMUP, isInvented, series, strategyOf } from "../src/ml/lab/strategies.js";
 import { buildWide, inventWide } from "../src/ml/lab/wide.js";
 import { MAX_INVENTED, adopt, followed, forget, learn, practiceOf, standings } from "../src/services/lab.js";
-import { findRows, insertRow, updateWhere } from "../src/store.js";
+import { findRows, insertRow, loadState, saveState, updateWhere } from "../src/store.js";
 
 const RULE = { when: [{ is: "rose", value: 3 }, { is: "busy", value: 2 }], stop: 2, target: 3, maxBars: 12, market: false };
 const DIP = { when: [{ is: "fell", value: 3 }, { is: "closes_low", value: 0.3 }], stop: 3, target: 3, maxBars: 6, market: false };
@@ -85,6 +85,13 @@ test("good past results can't vouch for a strategy that was picked for them", ()
   assert.notEqual(judge({ practice, heldOut, chosen: true }).level, "proven");
 });
 
+/** Other tests check what happens without weekly training. */
+const keepWeekly = async (run) => {
+  const before = await loadState("weekly_training");
+  await run();
+  await saveState("weekly_training", before);
+};
+
 test("new strategies start on practice, are rebuilt weekly, and leave when they lose", async () => {
   const id = ruleId(DIP);
   const built = buildWide([id], dataset(true), { core: ["BTC", "AAA"], rules: { [id]: validRule(DIP) } })[id];
@@ -98,7 +105,8 @@ test("new strategies start on practice, are rebuilt weekly, and leave when they 
   assert.ok((await followed({})).some((x) => x.id === id) || s.level === "weak");
   assert.deepEqual(await practiceOf(id), []);
 
-  const report = await learn({ built: made });
+  let report;
+  await keepWeekly(async () => { report = await learn({ built: made }); });
   assert.ok(report[id], "the weekly version goes on trial");
   const [v] = await findRows("strategy_versions", { strategy: id, status: "active" });
   for (let i = 0; i < 20; i++) {

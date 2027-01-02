@@ -31,10 +31,12 @@ export const GAP = {
   /** Worth doing only above this, after all costs. */
   minNet: 0.001,
   /** More than this is another coin with the same ticker, or one that can't be moved. */
-  max: 0.05,
+  max: 0.03,
   minVolume: 300_000,
   /** A gap nobody closes for half an hour can't be closed: deposits or withdrawals are stopped. */
   stuckMs: 30 * MINUTE,
+  /** After a longer pause between looks, nobody knows how old a gap is, so it counts as stuck. */
+  awayMs: 10 * MINUTE,
   /** It must survive until the next look, because this app is not the fastest. */
   seenMs: 40_000,
   againMs: HOUR,
@@ -140,14 +142,28 @@ export function fillPrice(side, usd) {
   return null;
 }
 
-async function gaps(state, markets, { now, bookOf }) {
+/**
+ * Can the coin be taken out of, or sent to, this exchange? Only KuCoin says so
+ * without a key. Unknown counts as no there, and for the others the age of the
+ * gap has to tell.
+ */
+async function canMove(venue, symbol, side) {
+  if (venue !== "kucoin") return true;
+  const j = await getJSON(`https://api.kucoin.com/api/v3/currencies/${symbol}`, quick).catch(() => null);
+  return (j?.data?.chains ?? []).some((c) => (side === "out" ? c.isWithdrawEnabled : c.isDepositEnabled) === true);
+}
+
+async function gaps(state, markets, { now, bookOf, movable }) {
   const found = findGaps(markets);
   const wide = found.filter((g) => g.gross - GAP.cost >= GAP.minNet);
-  // Remembered only while it lasts, so a gap that closes and returns is a new one.
-  const seen = Object.fromEntries(wide.map((g) => [g.key, state.seen?.[g.key] ?? now]));
+  // Remembered by coin and only while it lasts, so a gap that closes and returns is a new one.
+  const watched = state.view && now - state.view.at < GAP.awayMs;
+  const seen = Object.fromEntries(wide.map((g) => [g.symbol, state.seen?.[g.symbol] ?? (watched ? now : now - GAP.stuckMs - 1)]));
+  // A coin that could not be moved today is left alone for a day, even if its gap flickers.
+  state.stuck = Object.fromEntries(Object.entries(state.stuck ?? {}).filter(([, t]) => now - t < DAY));
+  for (const g of wide) if (g.gross > GAP.max || now - seen[g.symbol] > GAP.stuckMs) state.stuck[g.symbol] = now;
   const ready = wide.filter((g) => {
-    const age = now - seen[g.key];
-    return g.gross <= GAP.max && age >= GAP.seenMs && age <= GAP.stuckMs && now - (state.done?.[g.key] ?? 0) > GAP.againMs;
+    return !state.stuck[g.symbol] && now - seen[g.symbol] >= GAP.seenMs && now - (state.done?.[g.symbol] ?? 0) > GAP.againMs;
   }).slice(0, 5);
   const trades = [];
   for (const g of ready) {
@@ -155,18 +171,22 @@ async function gaps(state, markets, { now, bookOf }) {
     const [paid, got] = a && b ? [fillPrice(a.asks, GAP.size), fillPrice(b.bids, GAP.size)] : [];
     const net = paid && got ? got / paid - 1 - GAP.cost : -1;
     if (net < GAP.minNet || net > GAP.max) continue;
+    if (!(await Promise.all([movable(g.buy, g.symbol, "out"), movable(g.sell, g.symbol, "in")])).every(Boolean)) {
+      state.stuck[g.symbol] = now;
+      continue;
+    }
     trades.push({
       strategy: "arb_gap", symbol: g.symbol, key: `${g.key}:${now}`, due: now,
       // The money waits on both exchanges, as dollars on one and the coin on the other. So half of it earns.
       value: 1 + net / 2,
       line: `Bought on ${venueName(g.buy)} at $${paid.toPrecision(6)} and sold on ${venueName(g.sell)} at $${got.toPrecision(6)}, ${(net * 100).toFixed(2)}% apart after fees.`,
     });
-    (state.done ??= {})[g.key] = now;
+    (state.done ??= {})[g.symbol] = now;
   }
   state.seen = seen;
   state.done = Object.fromEntries(Object.entries(state.done ?? {}).filter(([, t]) => now - t < DAY));
-  const fair = found.filter((g) => g.gross <= GAP.max);
-  return { trades, view: { coins: found.length, exchanges: Object.keys(markets).map(venueName), stuck: wide.filter((g) => g.gross > GAP.max || now - seen[g.key] > GAP.stuckMs).length, best: fair.slice(0, 3).map((g) => ({ symbol: g.symbol, buy: venueName(g.buy), sell: venueName(g.sell), net: Number((g.gross - GAP.cost).toFixed(5)) })) } };
+  const fair = found.filter((g) => !state.stuck[g.symbol]);
+  return { trades, view: { coins: found.length, exchanges: Object.keys(markets).map(venueName), stuck: Object.keys(state.stuck).length, best: fair.slice(0, 3).map((g) => ({ symbol: g.symbol, buy: venueName(g.buy), sell: venueName(g.sell), net: Number((g.gross - GAP.cost).toFixed(5)) })) } };
 }
 
 /* ── futures fees ─────────────────────────────────────────────────────────── */
@@ -268,12 +288,12 @@ async function readMarkets() {
  * Look once at every exchange. Opens, follows and ends the shared practice trades.
  * @returns `{ opened, view, problems }`; each opened trade is ready to copy into accounts
  */
-export async function runArbitrage({ now = Date.now(), read = readMarkets, bookOf = (v, s) => VENUES[v].book(s), historyOf = okxHistory } = {}) {
+export async function runArbitrage({ now = Date.now(), read = readMarkets, bookOf = (v, s) => VENUES[v].book(s), historyOf = okxHistory, movable = canMove } = {}) {
   const { markets, swap, fees, problems = {} } = await read();
   if (!Object.keys(markets).length) throw new Error(`no exchange answered: ${JSON.stringify(problems)}`);
   const state = (await loadState(STATE)) ?? {};
   state.index = Object.fromEntries(Object.entries(state.index ?? {}).filter(([, i]) => !i.ended || now - i.ended < 7 * DAY));
-  const gap = await gaps(state, markets, { now, bookOf });
+  const gap = await gaps(state, markets, { now, bookOf, movable });
   const fee = await carry(state, { spot: markets.okx ?? new Map(), swap, fees }, { now, historyOf });
   const trades = [...gap.trades, ...fee.trades];
   for (const t of trades) state.index[t.key] = { value: t.value, at: now, ...(t.due <= now ? { ended: now } : {}) };

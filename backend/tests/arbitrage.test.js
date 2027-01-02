@@ -20,7 +20,9 @@ const market = (rows) => new Map(Object.entries(rows).map(([symbol, r]) => [symb
 const deep = (bid, ask) => ({ bids: [[bid, 1e6]], asks: [[ask, 1e6]] });
 const nothing = { swap: new Map(), fees: {}, problems: {} };
 const two = (a, b) => async () => ({ markets: { okx: market({ GAPA: a }), kucoin: market({ GAPA: b }) }, ...nothing });
-const fresh = () => saveState("arbitrage", null);
+/** Starts again, having looked a minute ago and seen no gap. */
+const fresh = (now) => saveState("arbitrage", now ? { view: { at: now - MINUTE } } : null);
+const movable = async () => true;
 
 test("a gap is bought at the ask, sold at the bid, and only where enough is traded", () => {
   const [g] = findGaps({ okx: market({ AAA: book(99, 100) }), kucoin: market({ AAA: book(102, 103) }) });
@@ -34,9 +36,9 @@ test("the fill price walks the book, and a thin book gives none", () => {
 });
 
 test("a gap must last until the next look, hold real size, and is traded once an hour", async () => {
-  await fresh();
+  await fresh(T0);
   const [a, b] = [book(0.99, 1), book(1.02, 1.03)];
-  const opts = { read: two(a, b), bookOf: async (v) => (v === "okx" ? deep(0.99, 1) : deep(1.02, 1.03)) };
+  const opts = { movable, read: two(a, b), bookOf: async (v) => (v === "okx" ? deep(0.99, 1) : deep(1.02, 1.03)) };
   assert.equal((await runArbitrage({ ...opts, now: T0 })).opened.length, 0, "just appeared");
   assert.equal((await runArbitrage({ ...opts, now: T0 + MINUTE, bookOf: async () => deep(1, 1.03) })).opened.length, 0, "the book says otherwise");
   const { opened } = await runArbitrage({ ...opts, now: T0 + 2 * MINUTE });
@@ -49,13 +51,25 @@ test("a gap must last until the next look, hold real size, and is traded once an
   assert.deepEqual([t.status, Number(Number(t.return_pct).toFixed(4))], ["settled", 0.0085], "half the money earns the 1.7%");
 });
 
-test("a gap that stays open, or is too good, is not real", async () => {
-  await fresh();
-  const opts = { read: two(book(0.99, 1), book(1.02, 1.03)), bookOf: async (v) => (v === "okx" ? deep(0.99, 1) : deep(1.02, 1.03)) };
+test("a gap that stays open, or is too good, or can't be moved, is not real", async () => {
+  await fresh(T0 + DAY);
+  const opts = { movable, read: two(book(0.99, 1), book(1.02, 1.03)), bookOf: async (v) => (v === "okx" ? deep(0.99, 1) : deep(1.02, 1.03)) };
   await runArbitrage({ ...opts, now: T0 + DAY });
   assert.equal((await runArbitrage({ ...opts, now: T0 + DAY + GAP.stuckMs + MINUTE })).opened.length, 0);
+  const flicker = { ...opts, read: two(book(0.99, 1), book(1, 1.01)) };
+  await runArbitrage({ ...flicker, now: T0 + DAY + 40 * MINUTE });
+  for (const m of [42, 44]) assert.equal((await runArbitrage({ ...opts, now: T0 + DAY + m * MINUTE })).opened.length, 0, "gone for a moment is still stuck");
+  // The job was off, so this gap may be days old.
   await fresh();
-  const wild = { read: two(book(0.99, 1), book(1.2, 1.21)), bookOf: async (v) => (v === "okx" ? deep(0.99, 1) : deep(1.2, 1.21)) };
+  for (const m of [0, 2, 4]) assert.equal((await runArbitrage({ ...opts, now: T0 + DAY + m * MINUTE })).opened.length, 0);
+  await fresh(T0 + DAY);
+  const asked = [];
+  const frozen = { ...opts, movable: async (...a) => (asked.push(a.join()), false) };
+  for (const m of [0, 2, 4]) assert.equal((await runArbitrage({ ...frozen, now: T0 + DAY + m * MINUTE })).opened.length, 0);
+  assert.deepEqual(asked, ["okx,GAPA,out", "kucoin,GAPA,in"]);
+  assert.deepEqual((await runArbitrage({ ...opts, now: T0 + DAY + 6 * MINUTE })).view.gaps.best, [], "not shown as a chance either");
+  await fresh(T0 + DAY);
+  const wild = { movable, read: two(book(0.99, 1), book(1.2, 1.21)), bookOf: async (v) => (v === "okx" ? deep(0.99, 1) : deep(1.2, 1.21)) };
   await runArbitrage({ ...wild, now: T0 + DAY });
   assert.equal((await runArbitrage({ ...wild, now: T0 + DAY + MINUTE })).opened.length, 0);
 });
@@ -95,9 +109,9 @@ test("futures fees: opens after three good days, closes when the fee falls", asy
 });
 
 test("arbitrage reaches practice accounts at once, never real money, and can't unlock it", async () => {
-  await fresh();
-  const opts = { read: two(book(0.99, 1), book(1.02, 1.03)), bookOf: async (v) => (v === "okx" ? deep(0.99, 1) : deep(1.02, 1.03)) };
   const now = Date.now();
+  await fresh(now - MINUTE);
+  const opts = { movable, read: two(book(0.99, 1), book(1.02, 1.03)), bookOf: async (v) => (v === "okx" ? deep(0.99, 1) : deep(1.02, 1.03)) };
   await runArbitrage({ ...opts, now: now - MINUTE });
   const { opened } = await runArbitrage({ ...opts, now });
   assert.equal(opened.length, 1);
@@ -123,6 +137,7 @@ test("arbitrage reaches practice accounts at once, never real money, and can't u
   const r = await report();
   assert.equal(r.strategies.find((s) => s.id === "arb_gap").practice_only, true);
   assert.equal(r.arbitrage.gaps.best[0].symbol, "GAPA");
+  await settle({ now: now + MINUTE }); // other tests count open trades
 });
 
 /* ── which chain ──────────────────────────────────────────────────────────── */

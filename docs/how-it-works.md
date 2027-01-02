@@ -71,8 +71,8 @@ round trip on an exchange, 1.5% on-chain.
 
 - **Price gaps:** compares Binance, OKX, KuCoin and Bybit. A gap counts when it lasts until the
   next look, both order books hold $1,000, and at least 0.1% is left after 0.3% in costs. Gaps
-  over 5%, or open for more than half an hour, are ignored: those are namesakes, or coins that
-  can't be deposited or withdrawn. Half the money waits on each exchange, so half of it earns.
+  over 3%, or open for more than half an hour, are ignored for a day: those are namesakes, or coins
+  that can't be deposited or withdrawn. Half the money waits on each exchange, so half of it earns.
 - **Futures fees:** buys a coin on OKX and bets the same amount on a fall. It opens when the fee
   has paid 15% a year for three days, and closes under 5%, after 30 days, or if the price rises 50%.
 

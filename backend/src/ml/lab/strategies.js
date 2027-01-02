@@ -105,10 +105,17 @@ const INVENTED = {
   invented: true,
   /** All conditions true now, and not already true a bar ago, so one move is bought once. */
   enter(c, i, p) {
-    const hits = p.when.map(({ is, value }) => c.once(`is:${is}:${value}`, () => CHECKS[is](c, value)));
-    return hits.every((h) => h[i]) && !hits.every((h) => h[i - 1]);
+    let last = LAST_RULE.get(c);
+    if (last?.p !== p) {
+      const hits = p.when.map(({ is, value }) => c.once(`is:${is}:${value}`, () => Uint8Array.from(CHECKS[is](c, value))));
+      last = { p, all: hits[0].map((_, k) => (hits.every((h) => h[k]) ? 1 : 0)) };
+      LAST_RULE.set(c, last);
+    }
+    return last.all[i] === 1 && last.all[i - 1] !== 1;
   },
 };
+/** The rule a series was last asked about, so a whole history is checked in one go. */
+const LAST_RULE = new WeakMap();
 
 /** What the app knows about a strategy, built in or written by itself. */
 export const strategyOf = (id) => (Object.hasOwn(STRATEGIES, id) ? STRATEGIES[id] : isInvented(id) ? INVENTED : undefined);

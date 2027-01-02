@@ -451,7 +451,7 @@ export async function freshPicks(now = Date.now()) {
 
 /** Were the purchases it turned down worth turning down? */
 async function blockedRecord() {
-  const rows = (await findRows("lab_trades", { status: "settled" }, { order: "opened_at.desc", limit: 1000 })).filter((t) => t.skipped_reason);
+  const rows = (await findRows("lab_trades", { status: "settled" }, { order: "opened_at.desc", limit: 1000 })).filter((t) => t.skipped_reason && t.venue !== "arb");
   const part = (list) => ({ trades: list.length, average: averageOf(list) });
   return { evidence: part(rows.filter((t) => t.skipped_reason !== UNLIKELY)), model: part(rows.filter((t) => t.skipped_reason === UNLIKELY)), tips: await refusedTips() };
 }
