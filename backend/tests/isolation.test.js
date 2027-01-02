@@ -43,7 +43,7 @@ test("the suite is isolated from the real database", () => {
 test("the suite writes to the disposable data root, not the real one", () => {
   assert.notEqual(config.dataDir, undefined);
   assert.ok(
-    /[\\/]\.test-data$/.test(config.dataDir),
-    `expected a disposable data root, got ${config.dataDir}`,
+    /[\\/]\.test-data[\\/]files[\\/]\d+$/.test(config.dataDir),
+    `expected a disposable data root of its own, got ${config.dataDir}`,
   );
 });
