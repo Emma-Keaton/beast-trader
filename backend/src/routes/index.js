@@ -3,7 +3,10 @@ import { TELEGRAM_ONLY, isDeviceId, issueToken, telegramIdentity, verifyInitData
 import { config, productionProblems, usingSupabase } from "../config.js";
 import { deleteRow, editSettings, encryptSecret, ensureUser, findRows, getProgress, getSettings, insertRow, listCollection, setProgress, updateWhere, verifySupabase } from "../store.js";
 import { setTradingMode } from "../services/gate.js";
-import { SUPPORTED_EXCHANGES, verifyConnection } from "../services/exchange.js";
+import { ARB_EXCHANGES } from "../services/arbitrage.js";
+import { arbitrageSetup } from "../services/arbsetup.js";
+import { MAKES_KEY, SUPPORTED_EXCHANGES, makeKey, verifyConnection } from "../services/exchange.js";
+import { funds } from "../services/funds.js";
 import { isAdmin } from "../services/access.js";
 import { PROPOSAL_STATUS, confirmProposal, isLive } from "../services/assisted.js";
 import { applyRiskProfile, describeProfile, riskProfile } from "../ml/riskprofile.js";
@@ -258,7 +261,8 @@ publicRouter.get("/markets/chains", market(async (_req, res) => {
 
 /** All available USD rates. Cached; `null` when the rate provider is down. */
 publicRouter.get("/fx", ah(async (_req, res) => {
-  res.json((await fxRates()) ?? null);
+  // Dollars always work, also while the service with the rates is down.
+  res.json((await fxRates().catch(() => null)) ?? { available: false, rates: { USD: 1 }, updated: null, source: "", supported: [] });
 }));
 
 /** Convert a USD amount into a currency. Always returns a shape the UI can read. */
@@ -652,10 +656,12 @@ deviceRouter.put("/settings", ah(async (req, res) => {
         if (!creds || typeof creds !== "object") continue;
         const prev = existing[id] ?? {};
         const clean = (v) => (typeof v === "string" && v && !v.startsWith("•") ? encryptSecret(v, req.deviceId) : undefined);
+        // The app may have made the secret half itself, and then only the key's name is typed.
+        const made = creds.made === true ? now.exchange_keys?.[id] : undefined;
         const merged = {
           ...prev,
           apiKey: clean(creds.apiKey) ?? prev.apiKey,
-          apiSecret: clean(creds.apiSecret) ?? prev.apiSecret,
+          apiSecret: made ?? clean(creds.apiSecret) ?? prev.apiSecret,
           // OKX and some KuCoin configurations require a passphrase; Binance and
           // Coinbase reject one. Sent only when provided, never invented.
           passphrase: clean(creds.passphrase) ?? prev.passphrase,
@@ -663,6 +669,7 @@ deviceRouter.put("/settings", ah(async (req, res) => {
         // Only persist a venue that is actually usable. A half-filled form should
         // not leave a row that `liveReadiness()` counts as "connected".
         if (merged.apiKey && merged.apiSecret) existing[id] = merged;
+        if (made) next.exchange_keys = { ...next.exchange_keys, [id]: undefined };
       }
       next.exchanges = existing;
       // The first exchange connected is the one to trade on until they pick another.
@@ -677,9 +684,24 @@ deviceRouter.put("/settings", ah(async (req, res) => {
 deviceRouter.post("/exchanges/:id/check", perUser(6), ah(async (req, res) => {
   const { id } = req.params;
   if (!SUPPORTED_EXCHANGES.some((e) => e.id === id)) return res.status(404).json({ error: "that exchange is not supported" });
-  const { ok, reason = null, can_withdraw = null } = await verifyConnection(req.deviceId, id);
-  res.json({ ok, reason, can_withdraw });
+  const { ok, reason = null, can_withdraw = null, can_trade = null } = await verifyConnection(req.deviceId, id);
+  res.json({ ok, reason, can_withdraw, can_trade });
 }));
+
+/** Start a key whose secret half never leaves this server. Gives back the half to paste into the exchange. */
+deviceRouter.post("/exchanges/:id/new-key", perUser(6), ah(async (req, res) => {
+  const { id } = req.params;
+  if (!MAKES_KEY.includes(id)) return res.status(404).json({ error: "that exchange makes its own keys" });
+  res.json(await makeKey(req.deviceId, id));
+}));
+
+/** Every account the person connected, added up, whichever money they trade with. */
+deviceRouter.get("/funds", perUser(30), ah(async (req, res) => {
+  const { free: _inside, ...shown } = await funds(req.deviceId, (await getSettings(req.deviceId)) ?? {}, { fresh: req.query.fresh === "1", priceOf: priceNow });
+  res.json(shown);
+}));
+
+deviceRouter.get("/arbitrage/setup", perUser(30), ah(async (req, res) => res.json(await arbitrageSetup(req.deviceId))));
 
 /** Forget an exchange's keys. Coins bought there stay on the exchange, but the app can no longer sell them. */
 deviceRouter.delete("/exchanges/:id", ah(async (req, res) => {
@@ -747,7 +769,7 @@ deviceRouter.get("/capabilities", ah(async (req, res) => {
  */
 publicRouter.get("/exchanges", (_req, res) => {
   res.json({
-    exchanges: SUPPORTED_EXCHANGES.map((e) => ({ ...e, needsPassphrase: PASSPHRASE_VENUES.has(e.id) })),
+    exchanges: SUPPORTED_EXCHANGES.map((e) => ({ ...e, needsPassphrase: PASSPHRASE_VENUES.has(e.id), makesKey: MAKES_KEY.includes(e.id), arbitrage: ARB_EXCHANGES.includes(e.id) })),
     default: config.exchangeId,
   });
 });
@@ -873,6 +895,8 @@ function maskSettings(s) {
     }
     // Shown by its own route, which names every field it gives out.
     delete out.ai_model;
+    delete out.exchange_keys;
+    delete out.wallet_policies;
   return out;
 }
 

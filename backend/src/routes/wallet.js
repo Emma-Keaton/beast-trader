@@ -6,7 +6,8 @@ import { rateLimit } from "../core/ratelimit.js";
 import { capabilities } from "../services/capabilities.js";
 import { liveExitsEnabled, liveTradingEnabled } from "../services/executor.js";
 import { syncSafety } from "../services/safety.js";
-import { DAILY_LIMIT, balances, connectWallet, publicWallet, walletConfig, walletEnabled } from "../services/onchain/wallet.js";
+import { CAP, confirmLink, linkedBalances, prepareLink, startLink, unlink } from "../services/onchain/linked.js";
+import { DAILY_LIMIT, balances, connectWallet, publicWallet, walletConfig, walletEnabled, walletRules } from "../services/onchain/wallet.js";
 import { isEvmAddress, isSolanaAddress } from "../services/onchain/chains.js";
 import { rpc } from "../services/onchain/net.js";
 import { closePosition, openPositions } from "../services/onchain/trade.js";
@@ -17,6 +18,13 @@ const perUser = (max) => rateLimit({ windowMs: 60_000, max, key: (req) => req.de
 const TOKEN_PROGRAMS = ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"];
 
 export const walletRouter = Router();
+
+/** For the page that opens inside Phantom or MetaMask, where the only proof is the pass it was given. */
+export const linkRouter = Router();
+const answer = (res, { status = 200, ...body }) => res.status(status).json(body);
+const unread = () => ({ status: 503, error: "The network could not be read just now. Nothing was changed. Try again in a moment." });
+linkRouter.post("/prepare", ah(async (req, res) => answer(res, await prepareLink(req.body?.token, req.body?.owner).catch(unread))));
+linkRouter.post("/confirm", ah(async (req, res) => answer(res, await confirmLink(req.body?.token, req.body?.owner).catch(unread))));
 
 walletRouter.get("/wallet", ah(async (req, res) => {
   const settings = (await getSettings(req.deviceId)) ?? {};
@@ -29,6 +37,8 @@ walletRouter.get("/wallet", ah(async (req, res) => {
     mode: capabilities(settings).trading_mode,
     authority: capabilities(settings).trade_authority,
     positions: await openPositions(req.deviceId),
+    linked: await linkedBalances(connected ? settings : null),
+    linkCap: CAP,
   });
 }));
 
@@ -55,12 +65,20 @@ walletRouter.post("/wallet/solana-transfer", perUser(12), ah(async (req, res) =>
   res.json(latest.value);
 }));
 
-walletRouter.post("/wallet/connect", perUser(10), ah(async (req, res) => {
+const withSignIn = (fn) => ah(async (req, res) => {
   if (!walletEnabled()) return res.status(503).json({ error: "Trading wallets are not switched on for this app yet." });
   const token = req.body?.accessToken;
   if (typeof token !== "string" || token.length > 4000) return res.status(400).json({ error: "Please sign in to your wallet first." });
-  const { status = 200, ...body } = await connectWallet(req.deviceId, token);
-  res.status(status).json(body);
+  answer(res, await fn(req.deviceId, token));
+});
+walletRouter.post("/wallet/rules", perUser(10), withSignIn(walletRules));
+walletRouter.post("/wallet/connect", perUser(10), withSignIn(connectWallet));
+
+/** Link the person's own wallet: they sign once there, and trades may then draw USDC from it up to their cap. */
+walletRouter.post("/wallet/link", perUser(10), ah(async (req, res) => answer(res, await startLink(req.deviceId, req.body ?? {}))));
+walletRouter.delete("/wallet/link/:chain", ah(async (req, res) => {
+  await unlink(req.deviceId, req.params.chain);
+  res.json({ ok: true });
 }));
 
 /** Always allowed. The app also removes the permission at Privy. */

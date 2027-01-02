@@ -1,21 +1,20 @@
 /**
- * One-time Privy setup: creates this server's signing key and the two
- * swap-only policies, saves the six settings on Vercel, and deploys again.
+ * One-time Privy setup: creates this server's signing key and the
+ * key that owns everyone's wallet rules, saves the five settings on Vercel, and deploys again.
  *
  *   npm run privy:setup
  *
  * It asks for the app id and secret from dashboard.privy.io. Needs `vercel login`.
  * If it stops halfway, run it again: it carries on with what it already made.
  *
- * Two keys are made on purpose. The server key can only sign what the policies
- * allow. The owner key is the only one that can change the policies, so it must
+ * Two keys are made on purpose. The server key can only sign what a user's rules
+ * allow. The owner key is the only one that can change rules once made, so it must
  * stay off the server: whoever breaks into the server still cannot widen them.
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { config } from "../src/config.js";
 import { privy } from "../src/services/onchain/privy.js";
-import { POLICIES } from "../src/services/onchain/policy.js";
 import { ask, askHidden, redeploy, setEnv } from "./cloud.js";
 
 const ENV_FILE = new URL("../.env.privy", import.meta.url);
@@ -44,13 +43,11 @@ async function create() {
   fs.writeFileSync(OWNER_FILE, `Privy policy owner key. Keep it in a password manager, then delete this file.\nNever put it on Vercel.\n\n${owner.privateKey}\n`, { mode: 0o600 });
 
   const quorum = await privy("/v1/key_quorums", { method: "POST", body: { public_keys: [server.publicKey], authorization_threshold: 1, display_name: "Beast Trader server" } });
-  const make = (type) => privy("/v1/policies", { method: "POST", body: { ...POLICIES[type], owner: { public_key: owner.publicKey } } });
-  const evm = await make("ethereum");
-  const solana = await make("solana");
+  const rules = await privy("/v1/key_quorums", { method: "POST", body: { public_keys: [owner.publicKey], authorization_threshold: 1, display_name: "Beast Trader rules owner" } });
 
   const env = {
     PRIVY_APP_ID: config.privy.appId, PRIVY_APP_SECRET: config.privy.appSecret, PRIVY_AUTHORIZATION_KEY: server.privateKey,
-    PRIVY_SIGNER_ID: quorum.id, PRIVY_POLICY_EVM: evm.id, PRIVY_POLICY_SOLANA: solana.id,
+    PRIVY_SIGNER_ID: quorum.id, PRIVY_POLICY_OWNER_ID: rules.id,
   };
   fs.writeFileSync(ENV_FILE, `${Object.entries(env).map(([k, v]) => `${k}=${v}`).join("\n")}\n`, { mode: 0o600 });
 }
@@ -58,7 +55,7 @@ async function create() {
 async function main() {
   if (!fs.existsSync(ENV_FILE)) await create();
   const settings = fs.readFileSync(ENV_FILE, "utf8").split("\n").map((l) => l.match(/^(PRIVY_\w+)=(.+)$/)).filter(Boolean);
-  if (settings.length !== 6) throw new Error("backend/.env.privy is incomplete. Delete it and run this again.");
+  if (settings.length !== 5) throw new Error("backend/.env.privy is incomplete. Delete it and run this again.");
   for (const [, name, value] of settings) setEnv(name, value);
   redeploy();
   console.log(`

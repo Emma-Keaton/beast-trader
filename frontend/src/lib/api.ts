@@ -389,9 +389,12 @@ export const api = {
   execute: (t: { symbol: string; signal: "LONG" | "SHORT"; mode: "paper" | "live"; chain?: string; address?: string | null; amount_usd?: number }) =>
     request<Order>("/api/trades/execute", { method: "POST", body: JSON.stringify(t) }),
   portfolio: () => request<Portfolio>("/api/portfolio"),
+  funds: (fresh = false) => request<Funds>(`/api/funds${fresh ? "?fresh=1" : ""}`),
+  arbitrageSetup: () => request<ArbitrageSetup>("/api/arbitrage/setup"),
+  makeExchangeKey: (id: string) => request<{ public_key: string }>(`/api/exchanges/${encodeURIComponent(id)}/new-key`, { method: "POST" }),
   setPractice: (start_usd: number) => request<Portfolio>("/api/practice", { method: "PUT", body: JSON.stringify({ start_usd }) }),
   settings: () => request<DeviceSettings>("/api/settings"),
-  saveSettings: (s: Partial<Omit<DeviceSettings, "exchanges">> & { exchanges?: Record<string, { apiKey?: string; apiSecret?: string; passphrase?: string }> }) =>
+  saveSettings: (s: Partial<Omit<DeviceSettings, "exchanges">> & { exchanges?: Record<string, { apiKey?: string; apiSecret?: string; passphrase?: string; made?: boolean }> }) =>
     request<DeviceSettings>("/api/settings", { method: "PUT", body: JSON.stringify(s) }),
   /**
    * Switch paper <-> live.
@@ -450,7 +453,7 @@ export const api = {
    */
   exchanges: () =>
     request<{
-      exchanges: { id: string; label: string; note?: string; needsPassphrase?: boolean }[];
+      exchanges: { id: string; label: string; note?: string; needsPassphrase?: boolean; makesKey?: boolean; arbitrage?: boolean }[];
       default: string;
     }>("/api/exchanges"),
 
@@ -468,6 +471,12 @@ export const api = {
     request<{ blockhash: string; lastValidBlockHeight: number }>("/api/wallet/solana-transfer", { method: "POST", body: JSON.stringify({ to }) }),
   connectWallet: (accessToken: string) =>
     request<{ wallet: TradingWallet }>("/api/wallet/connect", { method: "POST", body: JSON.stringify({ accessToken }) }),
+  /** The rules this person is about to agree to, made for their own two wallets. */
+  walletRules: (accessToken: string) =>
+    request<{ policies: { solana: string; ethereum: string } }>("/api/wallet/rules", { method: "POST", body: JSON.stringify({ accessToken }) }),
+  /** A pass for the page that opens inside Phantom or MetaMask. A cap of 0 takes the allowance back. */
+  startLink: (chain: string, cap_usd: number) => request<{ token: string; minutes: number }>("/api/wallet/link", { method: "POST", body: JSON.stringify({ chain, cap_usd }) }),
+  unlinkWallet: (chain: string) => request<{ ok: boolean }>(`/api/wallet/link/${encodeURIComponent(chain)}`, { method: "DELETE" }),
   disconnectWallet: () => request<{ wallet: TradingWallet; open_positions: number }>("/api/wallet/disconnect", { method: "POST" }),
   walletLimit: (daily_limit_usd: number) =>
     request<{ wallet: TradingWallet }>("/api/wallet/limit", { method: "PUT", body: JSON.stringify({ daily_limit_usd }) }),
@@ -487,7 +496,7 @@ export const api = {
   signalPrefs: () => request<SignalPrefs>("/api/user-preferences"),
   saveSignalPrefs: (p: Partial<SignalPrefs>) => request<SignalPrefs>("/api/user-preferences", { method: "PUT", body: JSON.stringify(p) }),
   /** Whether the exchange accepts the saved key, and whether that key could move money out. */
-  checkExchange: (id: string) => request<{ ok: boolean; reason: string | null; can_withdraw: boolean | null }>(`/api/exchanges/${encodeURIComponent(id)}/check`, { method: "POST" }),
+  checkExchange: (id: string) => request<{ ok: boolean; reason: string | null; can_withdraw: boolean | null; can_trade: boolean | null }>(`/api/exchanges/${encodeURIComponent(id)}/check`, { method: "POST" }),
 
   // The server answers these for the admin only.
   adminOverview: () => request<AdminOverview>("/api/admin/overview"),
@@ -665,6 +674,8 @@ export interface Portfolio {
   arbitrage: { trades: number; usd: number };
   open: { id: string; symbol: string; price: number; pnl_usd: number; pnl_pct: number }[];
   unpriced: number;
+  /** Real money only: accounts that could not be read, so are not in the total. */
+  unread?: string[];
   /** The practice balances to choose from. */
   limits: { min: number; max: number } | null;
 }
@@ -724,7 +735,9 @@ export interface WalletView extends TradingWallet {
   enabled: boolean;
   appId: string;
   signerId: string;
-  policies: { ethereum: string; solana: string };
+  /** Own wallets that Beast may draw USDC from, up to what their owner allowed. */
+  linked: LinkedWallet[];
+  linkCap: { min: number; max: number };
   chains: WalletChain[];
   dailyLimit: { min: number; max: number; default: number };
   /** Whether this server may place real on-chain orders at all. */
@@ -732,6 +745,58 @@ export interface WalletView extends TradingWallet {
   mode: "paper" | "live";
   authority: "auto" | "approve";
   positions: Order[];
+}
+
+export interface LinkedWallet {
+  chain: string;
+  label: string;
+  address: string;
+  cap_usd: number;
+  native_symbol: string;
+  /** Null when the network could not be read. */
+  usdc: number | null;
+  native: number | null;
+  /** What is left of the allowance, and how much of it is really there to use. */
+  allowed_usd: number | null;
+  usable_usd: number | null;
+}
+
+/** One account the person connected: an exchange, the trading wallet on one chain, or a linked wallet. */
+export interface FundSource {
+  id: string;
+  kind: "exchange" | "wallet" | "linked";
+  label: string;
+  address: string | null;
+  chain?: string;
+  /** False when it could not be read. Its amounts are then null and left out of the total. */
+  ok: boolean;
+  total_usd: number | null;
+  free_usd: number | null;
+  allowed_usd?: number | null;
+  /** `value_usd` is null for a coin without a known price. */
+  assets: { symbol: string; amount: number; value_usd: number | null }[];
+}
+export interface Funds {
+  at: string;
+  connected: boolean;
+  total_usd: number | null;
+  free_usd: number | null;
+  unread: string[];
+  sources: FundSource[];
+}
+
+export interface ArbitrageSetup {
+  open: boolean;
+  on: boolean;
+  live: boolean;
+  stopped: { at: string; reason: string } | null;
+  enough_usd: number;
+  exchanges: { id: string; label: string; connected: boolean; ok: boolean | null; usdt: number | null; coins: { symbol: string; value_usd: number }[] }[];
+  steps: Record<"exchanges" | "dollars" | "coins" | "automatic" | "proven", boolean>;
+  ready: boolean;
+  /** Coins whose price gaps came up most, and where the coin would have to be. */
+  usual: { symbol: string; sell: string; sell_name: string; buy_names: string[]; times: number }[];
+  days: number;
 }
 
 export interface ChainBalance {

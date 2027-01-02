@@ -73,6 +73,8 @@ export function requireDevice(req, res, next) {
   if (auth?.startsWith("Bearer ")) {
     try {
       const session = verifyToken(auth.slice(7));
+      // Other passes are signed with the same secret, and must not open an account.
+      if (session.typ !== "device-session" || !session.sub) throw new Error("not a session");
       req.deviceId = session.sub;
       req.signedInAt = session.iat;
     } catch {

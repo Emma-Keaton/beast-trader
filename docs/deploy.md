@@ -126,7 +126,7 @@ Optional. Without it, on-chain coins stay practice only and exchanges work as be
 It covers Solana, Ethereum, Base, BNB Chain, Arbitrum, Polygon and Avalanche.
 
 Each user gets a separate wallet, made by Privy and owned by them. The backend may
-only swap in it. Privy's free plan has monthly user and signature limits; check them
+only swap in it, and bring in USDC from a wallet the user linked. Privy's free plan has monthly user and signature limits; check them
 on privy.io before inviting many people.
 
 1. Create an account and an app at dashboard.privy.io.
@@ -142,8 +142,8 @@ on privy.io before inviting many people.
         npm run privy:setup
 
    It asks for the app id and secret from Privy's settings page, creates the server's key
-   and the two swap-only rules, and keeps both in files that git ignores.
-5. The same command saves the six settings on Vercel and deploys again. It needs
+   and the key that owns everyone's wallet rules, and keeps both in files that git ignores.
+5. The same command saves the five settings on Vercel and deploys again. It needs
    `vercel login`. If it stops halfway, run it again.
 6. Move the key in `backend/privy-owner-secrets.txt` to a password manager and delete
    the file. It is the only key that can change the rules. Never put it on Vercel.

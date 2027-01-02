@@ -290,7 +290,18 @@ disappear before a stop loss works. An unknown amount in the pool counts as too 
 
 **Money cannot be withdrawn by the app.** There is no code that withdraws from an exchange,
 and keys should be made with withdrawals off. The trading wallet belongs to the user; the
-server's key can only swap in it, a rule Privy enforces. The app never asks for a seed phrase.
+server's key can only swap in it and bring in USDC from a wallet its owner linked, rules Privy
+enforces. Each user has their own rules, because they name that user's trading wallet as the
+only place USDC may go. The app never asks for a seed phrase.
+
+**Linked wallets.** A person can keep their money in Phantom, MetaMask or another wallet and
+sign one approval there: a spending allowance for their trading wallet, in USDC, on one
+network, up to an amount they choose ($5,000 at most). Before a purchase Beast draws only
+what the trading wallet lacks; the coin and the proceeds stay in the trading wallet. The page
+that opens inside the other wallet has no sign-in. It gets an encrypted pass that lasts 15
+minutes, and the link counts only once the allowance is seen on the chain. Anyone who
+approves somebody else's link lets that account spend their USDC, so the page warns about it
+first and the limit is kept low.
 
 **Keys** are encrypted with a key made from `JWT_SECRET`, never logged, and never sent back to
 the browser. The database's `service_role` key passes every row rule, so it stays on the server.
@@ -308,14 +319,33 @@ if it did not exist.
   Nobody can be moved to real money from here.
 - **Activity:** recent trades, the AI's decisions with reasons, and every admin action.
 
-Keys and wallet details are never shown. Opening real-money trading stays a server setting.
+Keys and wallet details are never shown. Opening real-money trading is a switch here, for everyone at once.
 
 ## Trading by itself
 
 With real money, a person can let Beast trade without asking. It then trades on the connected
-exchange and on every chain where the trading wallet holds USDC, day and night. The app says
+exchange and on every chain where the trading wallet holds USDC or a linked wallet allows it, day and night. The app says
 so before it is switched on, and tells people to fund only what they can afford to lose. The
 trading rules, the wallet's daily limit and the need for a proven strategy still apply.
+
+## Everything in one balance
+
+`/api/funds` adds up every connected exchange (all coins, not only USDT), the trading wallet
+on each chain and each linked wallet. Home and Account show the total, and it opens to show
+every place and coin. Each coin is counted where it lies, so one Beast bought is counted once.
+An account that can't be read is named and left out of the total. With real money on, the
+balance on Home and in `/api/portfolio` comes from the same place. Practice money is never
+added to it.
+
+## Setting up arbitrage
+
+Practice arbitrage needs nothing. For real money, **Account, Arbitrage** checks the person's own
+accounts: two of Binance, OKX, KuCoin and Bybit connected, at least $20 of USDT on one, at
+least $20 of a coin on another, trading by itself switched on, and the strategy Proven. It
+also lists which coins had gaps most often in the last 30 days and where they would have to be
+held. Each exchange has its own steps and a link to its key page. For Binance the app makes
+the secret half of the key itself, because Binance's ordinary keys can only read unless they
+are tied to a fixed server address.
 
 ## New coins
 

@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Bell, Bot, ChevronRight, CircleHelp, Gauge, KeyRound, ShieldCheck, Wallet, type LucideIcon } from "lucide-react";
+import { Bell, ArrowLeftRight, Bot, ChevronRight, CircleHelp, Gauge, KeyRound, ShieldCheck, Wallet, type LucideIcon } from "lucide-react";
 import { api, type AiModelView } from "../../lib/api";
 import { useAppState } from "../../lib/state";
 import { PageHead } from "../../components/Section";
 import { Card } from "../../components/ui";
+import { FundsCard } from "../../components/Funds";
 import { Help } from "../../components/Guide";
 
 function Row({ to, icon: Icon, title, hint }: { to: string; icon: LucideIcon; title: string; hint: string }) {
@@ -36,9 +37,11 @@ export default function Account() {
       <PageHead title="Account" />
       <section>
         <div className="mb-2 flex items-center gap-1"><h2 className="font-display text-lg font-bold">Your money</h2><Help topic="venue" /></div>
+        <div className="mb-3"><FundsCard /></div>
         <Card className="divide-y divide-slate-200 overflow-hidden dark:divide-slate-800">
           <Row to="/account/exchanges" icon={KeyRound} title="Exchanges" hint={exchanges?.length ? `Connected: ${exchanges.join(", ")}` : "For well-known coins, on an account you already have"} />
           <Row to="/account/wallet" icon={Wallet} title="Trading wallet" hint={wallet?.connected ? "Connected" : "For newer on-chain coins that exchanges don't sell"} />
+          <Row to="/account/arbitrage" icon={ArrowLeftRight} title="Arbitrage" hint="Profit from price differences between two exchanges" />
         </Card>
         <p className="muted-caption mt-2 text-xs">You can use one, both, or neither. Practice needs neither.</p>
       </section>

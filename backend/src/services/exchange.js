@@ -27,7 +27,8 @@
  */
 
 import { config } from "../config.js";
-import { getSettings, decryptSecret } from "../store.js";
+import crypto from "node:crypto";
+import { decryptSecret, editSettings, encryptSecret, getSettings } from "../store.js";
 
 /** Venues we expose. A shortlist beats CCXT's full list on purpose. */
 export const SUPPORTED_EXCHANGES = [
@@ -105,6 +106,37 @@ function isSupported(id) {
 }
 
 /**
+ * Some exchanges hand out a multi-line key. A one-line text box, or copying it
+ * from a file, turns its line breaks into spaces or a written-out "\n", and the
+ * signature then fails. This puts it back the way it was issued.
+ */
+export function tidySecret(secret) {
+  const m = String(secret).replace(/\\n/g, "\n").match(/-----BEGIN ([A-Z ]*PRIVATE KEY)-----([\s\S]*?)-----END \1-----/);
+  if (!m) return secret;
+  return `-----BEGIN ${m[1]}-----\n${m[2].replace(/\s+/g, "").match(/.{1,64}/g)?.join("\n") ?? ""}\n-----END ${m[1]}-----`;
+}
+
+/**
+ * Binance lets an ordinary key only read, unless it is tied to a fixed server
+ * address, and this app has none. A key whose secret half never leaves the app
+ * may trade. So the app makes the pair: the person pastes the public half into
+ * Binance, and brings back only the key's name.
+ */
+export const MAKES_KEY = ["binance"];
+export async function makeKey(deviceId, exchangeId) {
+  const fresh = crypto.generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" }).trim();
+  let secret;
+  // Kept apart from the key in use, which goes on working until the new one is saved.
+  // Asking again gives the same half, or one already pasted into the exchange would stop matching.
+  await editSettings(deviceId, (s) => {
+    const begun = s.exchange_keys?.[exchangeId];
+    secret = (begun && decryptSecret(begun, deviceId)) || fresh;
+    return secret === fresh ? { ...s, exchange_keys: { ...s.exchange_keys, [exchangeId]: encryptSecret(fresh, deviceId) } } : null;
+  });
+  return { public_key: crypto.createPublicKey(secret).export({ type: "spki", format: "pem" }).trim() };
+}
+
+/**
  * Read a device's stored credentials for one exchange and decrypt them.
  *
  * Returns a shape CCXT accepts directly, or null when the user has not
@@ -120,7 +152,7 @@ export async function readCredentials(deviceId, exchangeId) {
   const apiSecret = decryptSecret(stored.apiSecret, deviceId);
   if (!apiKey || !apiSecret) return null;
 
-  const creds = { apiKey, secret: apiSecret };
+  const creds = { apiKey: apiKey.trim(), secret: tidySecret(apiSecret) };
   // A passphrase is required by a few venues (OKX, KuCoin in some configs) and
   // rejected by others, so it is only passed when actually stored.
   if (stored.passphrase) {
@@ -193,7 +225,7 @@ export async function verifyConnection(deviceId, exchangeId) {
       // balance check only needs to prove the key authenticates.
       assets: Object.keys(bal?.total ?? {}).filter((a) => Number(bal.total[a]) !== 0),
       sandbox: Boolean(ex.options?.sandbox),
-      can_withdraw: await canWithdraw(ex, exchangeId),
+      ...(await permissions(ex, exchangeId)),
     };
   } catch (err) {
     // CCXT errors are the most useful diagnostic available and are safe to
@@ -408,13 +440,23 @@ export function tradingPair(raw) {
   return /^[A-Z0-9]{1,15}$/.test(s) && !KNOWN_QUOTES.slice(0, 7).includes(s) ? `${s}/USDT` : null;
 }
 
-/** Whether a key may move money out, where the exchange says so. Null means it does not tell us. */
-async function canWithdraw(ex, id) {
+/** Whether a key may trade, and whether it may move money out. Null means the exchange does not say. */
+export async function permissions(ex, id) {
   try {
-    if (id === "binance") return Boolean((await ex.sapiGetAccountApiRestrictions()).enableWithdrawals);
-    if (id === "okx") return String((await ex.privateGetAccountConfig()).data?.[0]?.perm ?? "").includes("withdraw");
+    if (id === "binance") {
+      const r = await ex.sapiGetAccountApiRestrictions();
+      return { can_trade: Boolean(r.enableSpotAndMarginTrading), can_withdraw: Boolean(r.enableWithdrawals) };
+    }
+    if (id === "okx") {
+      const perm = String((await ex.privateGetAccountConfig()).data?.[0]?.perm ?? "");
+      if (perm) return { can_trade: perm.includes("trade"), can_withdraw: perm.includes("withdraw") };
+    }
+    if (id === "bybit") {
+      const r = (await ex.privateGetV5UserQueryApi()).result;
+      return { can_trade: String(r.readOnly) === "0" && (r.permissions?.Spot ?? []).includes("SpotTrade"), can_withdraw: (r.permissions?.Wallet ?? []).includes("Withdraw") };
+    }
   } catch {
     // Knowing is a bonus; the connection itself has already been checked.
   }
-  return null;
+  return { can_trade: null, can_withdraw: null };
 }

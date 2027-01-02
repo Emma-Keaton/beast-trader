@@ -7,7 +7,7 @@ import { syncSwitches } from "./services/switches.js";
 import { refuseBlocked } from "./services/access.js";
 import { publicRouter, deviceRouter } from "./routes/index.js";
 import { signalsRouter } from "./routes/signals.js";
-import { walletRouter } from "./routes/wallet.js";
+import { linkRouter, walletRouter } from "./routes/wallet.js";
 import { adminRouter } from "./routes/admin.js";
 import { cronRouter } from "./routes/cron.js";
 import { telegramRouter } from "./routes/telegram.js";
@@ -33,6 +33,7 @@ export function createApp() {
   app.use("/api/telegram", telegramRouter);
 
   app.use("/api/auth", rateLimit({ max: 20 }));
+  app.use("/api/link", rateLimit({ max: 60 }), linkRouter);
   app.use("/api", rateLimit({ max: 240 }), publicRouter);
   app.use("/api/admin", requireDevice, adminRouter);
   app.use("/api", requireDevice, refuseBlocked, deviceRouter, signalsRouter, walletRouter);

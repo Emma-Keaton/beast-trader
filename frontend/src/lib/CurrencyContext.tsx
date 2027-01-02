@@ -46,7 +46,7 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     api
       .fx()
-      .then((j) => !cancelled && setFx(j))
+      .then((j) => !cancelled && setFx(j?.rates ? j : FALLBACK))
       // A converter outage must never break a price page: the context simply
       // stays on the USD fallback rates and the UI flags it as unavailable.
       .catch(() => !cancelled && setFx(FALLBACK));

@@ -59,10 +59,11 @@ const evmRead = async (chain, to, data) => {
 };
 
 export const allowance = (chain, token, owner, spender) => evmRead(chain, token, `0xdd62ed3e${word(owner)}${word(spender)}`);
+export const transferFromData = (from, to, raw) => `0x23b872dd${word(from)}${word(to)}${word(raw.toString(16))}`;
 export const approveData = (spender, raw) => `0x095ea7b3${word(spender)}${word(raw.toString(16))}`;
 
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-const toBytes = (address) => {
+export const base58Bytes = (address) => {
   let n = 0n;
   for (const c of address) n = n * 58n + BigInt(B58.indexOf(c));
   return Buffer.from(n.toString(16).padStart(64, "0"), "hex");
@@ -91,6 +92,7 @@ function onCurve(bytes) {
 
 const TOKEN_PROGRAMS = ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"];
 const ACCOUNT_PROGRAM = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+const toBytes = base58Bytes;
 /** Where a Solana wallet keeps one token. Worked out here, because free services refuse to search for it. */
 export function tokenAccount(owner, mint, program = TOKEN_PROGRAMS[0]) {
   for (let bump = 255; bump >= 0; bump--) {

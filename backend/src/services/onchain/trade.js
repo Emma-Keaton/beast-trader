@@ -14,6 +14,7 @@ import { persistBreakers, syncSafety } from "../safety.js";
 import { alertSettled, alertTrouble } from "../tradealerts.js";
 import { CHAINS, chainOf, fromRaw, isTokenAddress, sameAddress, toRaw } from "./chains.js";
 import { tokenBalance, tokenDecimals } from "./net.js";
+import { topUp } from "./linked.js";
 import { lookUp, swap } from "./swap.js";
 import { checkToken } from "./tokencheck.js";
 import { dailyLimit, walletFor } from "./wallet.js";
@@ -87,7 +88,11 @@ export async function executeOnchain(deviceId, plan, { settings, confirmed, refu
   if (spent > limit) return save(row, { status: "blocked", note: `this would pass your $${limit} daily limit for on-chain trades` });
 
   const wallet = walletFor(settings, plan.chain);
-  const r = await swap({ wallet, chain: plan.chain, side: "BUY", token: plan.token_mint, amount: toRaw(plan.notional_usd, CHAINS[plan.chain].usdcDecimals), key: row.id });
+  const amount = toRaw(plan.notional_usd, CHAINS[plan.chain].usdcDecimals);
+  // Nothing has been bought yet, so any doubt here simply ends the trade.
+  const lacking = await topUp({ settings, chain: plan.chain, amount, key: row.id }).catch((err) => `money could not be moved from your linked wallet: ${err.message}`);
+  if (lacking) return save(row, { status: "live_failed", note: lacking });
+  const r = await swap({ wallet, chain: plan.chain, side: "BUY", token: plan.token_mint, amount, key: row.id });
   return save(row, await buyPatch(row, r));
 }
 

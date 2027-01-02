@@ -10,6 +10,7 @@ import { useToast } from "../components/Toast";
 import { Help, type Topic } from "../components/Guide";
 import { Card, ConfirmModal, cx } from "../components/ui";
 import { CopyAddress, FundingGuide } from "./funding";
+import { LinkWallet } from "./linking";
 import { WithdrawForm } from "./withdraw";
 
 const CONFIG: PrivyClientConfig = {
@@ -76,6 +77,7 @@ function Flow({ view, reload }: Props) {
   const [busy, setBusy] = useState("");
   const [slow, setSlow] = useState(false);
   const [ask, setAsk] = useState<"stop" | Order | null>(null);
+  const [way, setWay] = useState<"link" | "send">("link");
   const [withdrawing, setWithdrawing] = useState(false);
 
   const check = useCallback(async () => {
@@ -103,9 +105,10 @@ function Flow({ view, reload }: Props) {
     }
   };
 
-  const funded = Boolean(balances?.some((b) => b.ready));
+  const linked = view.linked.some((l) => (l.usable_usd ?? 0) >= 5);
+  const funded = linked || Boolean(balances?.some((b) => b.ready));
   const live = view.connected && view.mode === "live";
-  const next = !created ? 1 : !funded ? 2 : !view.connected ? 3 : 4;
+  const next = !created ? 1 : !view.connected ? 2 : !funded ? 3 : 4;
   const open = opened ?? (live && funded ? 0 : next);
   const toggle = (n: number) => () => setOpened(open === n ? 0 : n);
   const label = (key: string) => view.chains.find((c) => c.key === key)?.label ?? key;
@@ -121,9 +124,12 @@ function Flow({ view, reload }: Props) {
       if (!token) throw new Error("Please sign in again.");
       await api.connectWallet(token);
     };
+    const token = await getAccessToken();
+    if (!token) throw new Error("Please sign in again.");
+    const { policies } = await api.walletRules(token);
     // Permission may already be in place, for example after a dropped connection.
     await submit().catch(async () => {
-      for (const [w, policy] of [[mine.solana!, view.policies.solana], [mine.evm!, view.policies.ethereum]] as const) {
+      for (const [w, policy] of [[mine.solana!, policies.solana], [mine.evm!, policies.ethereum]] as const) {
         if (w.delegated) await removeSigners({ address: w.address });
         await addSigners({ address: w.address, signers: [{ signerId: view.signerId, policyIds: [policy] }] });
       }
@@ -192,22 +198,10 @@ function Flow({ view, reload }: Props) {
         )}
       </Step>
 
-      <Step n={2} title="Add money" done={funded} open={open === 2} onToggle={toggle(2)} topic="fund">
-        {created ? (
-          <>
-            <FundingGuide chains={view.chains} solana={solana!} evm={evm!} chain={chain} onChain={setChain} />
-            <FundingStatus view={view} balance={balances?.find((b) => b.chain === chain)} chain={chain} loading={!balances} busy={busy === "check"} onCheck={() => run("check", check)} />
-            {!view.connected && <button type="button" className="btn-secondary" onClick={() => setOpened(3)}>{funded ? "Next: connect" : "I will add money later"}</button>}
-          </>
-        ) : (
-          <p>Create your wallet first, then this step shows the address to send to.</p>
-        )}
-      </Step>
-
-      <Step n={3} title="Connect to Beast Trader" done={view.connected} open={open === 3} onToggle={toggle(3)} topic="permission">
+      <Step n={2} title="Connect to Beast Trader" done={view.connected} open={open === 2} onToggle={toggle(2)} topic="permission">
         {view.connected ? (
           <>
-            <p>Connected. Beast Trader can swap coins in this wallet and nothing else.</p>
+            <p>Connected. Beast Trader can swap coins in this wallet, and can't send them anywhere.</p>
             <DailyLimit key={view.daily_limit_usd} view={view} reload={reload} />
           </>
         ) : !created ? (
@@ -216,6 +210,7 @@ function Flow({ view, reload }: Props) {
           <>
             <ul className="space-y-1.5">
               <li><strong>Allows:</strong> swapping coins, up to ${view.daily_limit_usd} of buying a day. You can change this.</li>
+              <li><strong>Also allows:</strong> bringing in USDC from a wallet you link yourself, up to the amount you approve there.</li>
               <li><strong>Never allows:</strong> sending coins to anyone, or seeing your private key.</li>
               <li><strong>Lasts:</strong> until you stop it on this page.</li>
             </ul>
@@ -223,6 +218,24 @@ function Flow({ view, reload }: Props) {
             {authenticated ? (
               <button type="button" className="btn-primary" disabled={Boolean(busy) || !mine.solana || !mine.evm} onClick={() => run("connect", connect)}>{busy === "connect" ? "Connecting" : "Give permission and connect"}</button>
             ) : signIn}
+          </>
+        )}
+      </Step>
+
+      <Step n={3} title="Add money" done={funded} open={open === 3} onToggle={toggle(3)} topic="fund">
+        {!created ? <p>Create your wallet first.</p> : (
+          <>
+            <div role="group" aria-label="How to add money" className="grid grid-cols-2 gap-1 rounded-full bg-slate-200/70 p-1 dark:bg-slate-800">
+              {([["link", "Link my wallet"], ["send", "Send money"]] as const).map(([k, title]) => (
+                <button key={k} type="button" aria-pressed={way === k} onClick={() => setWay(k)} className={cx("min-h-10 rounded-full px-2 text-sm font-semibold", way === k ? "bg-white shadow-card dark:bg-slate-600" : "text-slate-600 dark:text-slate-300")}>{title}</button>
+              ))}
+            </div>
+            {way === "link" ? (view.connected ? <LinkWallet view={view} reload={reload} /> : <p>Connect your trading wallet in step 2 first. Then you can link the wallet where you keep your money.</p>) : (
+              <>
+                <FundingGuide chains={view.chains} solana={solana!} evm={evm!} chain={chain} onChain={setChain} />
+                <FundingStatus view={view} balance={balances?.find((b) => b.chain === chain)} chain={chain} loading={!balances} busy={busy === "check"} onCheck={() => run("check", check)} />
+              </>
+            )}
           </>
         )}
       </Step>
@@ -355,7 +368,7 @@ function FundingStatus({ view, balance, chain, loading, busy, onCheck }: { view:
 function Balances({ view, balances }: { view: WalletView; balances: ChainBalance[] | null }) {
   if (!balances) return <p className="muted-caption mt-2">Checking</p>;
   const shown = balances.filter((b) => b.usdc == null || b.usdc > 0 || (b.native ?? 0) > 0);
-  if (!shown.length) return <p className="muted-caption mt-2">Nothing here yet. Step 2 shows how to add money.</p>;
+  if (!shown.length) return <p className="muted-caption mt-2">Nothing here yet. Step 3 shows how to add money.</p>;
   return (
     <ul className="mt-2 divide-y divide-slate-200 text-sm dark:divide-slate-800">
       {shown.map((b) => {

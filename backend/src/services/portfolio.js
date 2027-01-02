@@ -4,12 +4,10 @@
  */
 import { config } from "../config.js";
 import { everyRow, getSettings } from "../store.js";
-import { cache } from "./data.js";
-import { fetchBalance, readCredentials } from "./exchange.js";
 import { riskOf } from "./executor.js";
+import { funds } from "./funds.js";
 import { limitsFor } from "./gate.js";
 import { priceNow } from "./lab.js";
-import { balances } from "./onchain/wallet.js";
 import { arbitrageOf, practiceAccount, practiceCash, priced, valueOf } from "./practiceAccount.js";
 
 const money = (n) => Number(n.toFixed(2));
@@ -24,47 +22,25 @@ export function maxTradeUsd(settings, venue) {
   return Math.min(limit, settings?.max_order_usd ?? Infinity, config.maxOrderUsd);
 }
 
-/** Dollars ready to spend on the exchange and in the trading wallet. Null means it could not be read, undefined not connected. */
-async function realCash(deviceId, settings) {
-  const id = settings.exchange_id;
-  const wallet = settings.trading_wallet;
-  // Arbitrage leaves dollars on several exchanges, so all of them belong to the balance.
-  const rest = (await Promise.all(Object.keys(settings.exchanges ?? {}).filter((x) => x !== id).map(async (x) => ((await readCredentials(deviceId, x).catch(() => null)) ? x : null)))).filter(Boolean);
-  const dollars = (x) => fetchBalance(deviceId, x).then((b) => (b.ok ? (b.balances.find((y) => y.asset === "USDT")?.free ?? 0) : null)).catch(() => null);
-  const [others, exchange, onchain] = await Promise.all([
-    Promise.all(rest.map(dollars)),
-    id && settings.exchanges?.[id] ? dollars(id) : undefined,
-    wallet?.solana || wallet?.evm
-      ? balances(wallet).then((rows) => {
-          const known = rows.filter((r) => r.usdc !== null);
-          const expected = rows.filter((r) => (r.chain === "solana" ? wallet.solana : wallet.evm));
-          return known.length < expected.length ? null : sum(known, "usdc");
-        }).catch(() => null)
-      : undefined,
-  ]);
-  return { exchange, wallet: onchain, others };
-}
-
-async function realAccount(deviceId, settings, { priceOf, cashOf }) {
+async function realAccount(deviceId, settings, { priceOf, fundsOf }) {
   const mine = (status) => everyRow("orders", { device_id: deviceId, mode: "live", side: "BUY", status });
   const [held, closing, done] = await Promise.all([mine("filled_live"), mine("closing"), mine("settled")]);
   // Buying or selling moves the balance, so it is read again whenever what is held changes.
-  const cash = await cashOf(deviceId, settings, [...held.map((o) => o.id), done.length].join());
+  const all = await fundsOf(deviceId, settings, { held: [...held.map((o) => o.id), done.length].join(), priceOf });
   const rows = await priced([...held, ...closing], priceOf);
   const now = rows.filter((r) => r.price > 0).map((r) => valueOf(r.order, r.price));
   const tied = sum(rows.map((r) => r.order), "notional_usd");
   const running = sum(now, "pnl_usd");
   // Part sales book their result on the trade that is still open.
   const finished = sum(done, "pnl_usd") + sum(held, "pnl_usd");
-  const free = [cash.exchange, cash.wallet, ...(cash.others ?? [])].filter((c) => c !== undefined);
-  const known = free.length > 0 && !free.includes(null);
-  const spendable = known ? free.reduce((a, b) => a + b, 0) : null;
   return {
     start_usd: null,
     since: null,
-    connected: free.length > 0,
-    value_usd: known ? money(spendable + tied + running) : null,
-    cash_usd: known ? money(spendable) : null,
+    connected: all.connected,
+    // Everything in every account, coins Beast did not buy included.
+    value_usd: all.total_usd,
+    cash_usd: all.free_usd,
+    unread: all.unread,
     in_trades_usd: money(tied + running),
     finished_usd: money(finished),
     open_usd: money(running),
@@ -76,17 +52,15 @@ async function realAccount(deviceId, settings, { priceOf, cashOf }) {
     open: now,
     unpriced: rows.length - now.length,
     limits: null,
-    free: { cex: cash.exchange, dex: cash.wallet },
+    free: all.free,
   };
 }
 
-export async function portfolio(deviceId, { priceOf = priceNow, cashOf } = {}) {
+export async function portfolio(deviceId, { priceOf = priceNow, fundsOf = funds } = {}) {
   const settings = (await getSettings(deviceId)) ?? {};
   const mode = modeOf(settings);
-  // Balances come from the exchange and the chains, so they are not asked for on every refresh.
-  const saved = (id, s, held) => cache.fetch(`cash:${id}:${held}`, () => realCash(id, s), 60_000);
   const [account, risk] = await Promise.all([
-    mode === "live" ? realAccount(deviceId, settings, { priceOf, cashOf: cashOf ?? saved }) : practiceAccount(deviceId, { priceOf }),
+    mode === "live" ? realAccount(deviceId, settings, { priceOf, fundsOf }) : practiceAccount(deviceId, { priceOf }),
     riskOf(deviceId, mode),
   ]);
   const { free, ...shown } = account;

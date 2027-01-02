@@ -70,12 +70,14 @@ export async function userWallets(userId) {
   };
 }
 
-/** Did the user give this server exactly the swap-only permission on this wallet? */
-export async function hasPermission(walletId, type) {
+/** Rules only the owner key can change, and that key is not on this server. */
+export const createPolicy = async (rules) => (await privy("/v1/policies", { method: "POST", body: { ...rules, owner_id: config.privy.policyOwnerId } })).id;
+
+/** Did the user give this server exactly their own rules on this wallet, and nothing wider? */
+export async function hasPermission(walletId, policy) {
   const w = await privy(`/v1/wallets/${walletId}`);
   const mine = (w.additional_signers ?? []).filter((s) => s.signer_id === config.privy.signerId);
-  const policy = config.privy.policies[type];
-  return mine.length === 1 && mine[0].override_policy_ids?.length === 1 && mine[0].override_policy_ids[0] === policy;
+  return Boolean(policy) && mine.length === 1 && mine[0].override_policy_ids?.length === 1 && mine[0].override_policy_ids[0] === policy;
 }
 
 export async function sendEvm(walletId, chain, { to, data }, idempotencyKey) {

@@ -7,6 +7,7 @@ import { useAppState } from "../lib/state";
 import { SetupChecklist, TourCard } from "../components/Onboarding";
 import { PracticeProgress } from "../components/Practice";
 import { MoneyCard, usePortfolio } from "../components/Money";
+import { FundsCard } from "../components/Funds";
 import { PageHead } from "../components/Section";
 import { TradeRow } from "../components/TradeRow";
 import { Card, Empty, SkeletonRows } from "../components/ui";
@@ -51,6 +52,7 @@ export default function Home() {
           onAutopilot={(on) => setReport((r) => r && { ...r, autopilot: on })} />
       )}
 
+      {mode && <FundsCard hideEmpty />}
       {report && mode === "paper" && <PracticeProgress practice={report.practice} />}
       <SetupChecklist proven={Boolean(report?.practice.proven)} />
 

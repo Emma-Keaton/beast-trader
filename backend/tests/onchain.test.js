@@ -11,7 +11,9 @@ import { findRows, getSettings, insertRow, putSettings, updateRow } from "../src
 import { executeOrder, settleOrders } from "../src/services/executor.js";
 import { buildProposal, confirmProposal } from "../src/services/assisted.js";
 import { CHAINS, toRaw } from "../src/services/onchain/chains.js";
-import { EVM_ROUTER, POLICIES } from "../src/services/onchain/policy.js";
+import { drawTransaction } from "../src/services/onchain/linked.js";
+import { tokenAccount } from "../src/services/onchain/net.js";
+import { EVM_ROUTER, TOKEN_PROGRAM, policiesFor } from "../src/services/onchain/policy.js";
 import { canonical, signRequest } from "../src/services/onchain/privy.js";
 import { base58, checkSolana, readTransaction } from "../src/services/onchain/swap.js";
 import { tokenRisks } from "../src/services/onchain/tokencheck.js";
@@ -20,7 +22,7 @@ import { newKey } from "../scripts/privy-setup.js";
 
 const server = newKey();
 const identity = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
-Object.assign(config.privy, { appId: "app", appSecret: "secret", authorizationKey: server.privateKey, signerId: "quorum", policies: { ethereum: "pol-evm", solana: "pol-sol" } });
+Object.assign(config.privy, { appId: "app", appSecret: "secret", authorizationKey: server.privateKey, signerId: "quorum", policyOwnerId: "rules-owner" });
 config.network = "mainnet"; // Every request below is answered by the pretend world.
 const realFetch = globalThis.fetch;
 const http = createApp().listen(0);
@@ -29,6 +31,7 @@ after(() => http.close());
 
 const EVM = { id: "wallet-evm", address: "0x1111111111111111111111111111111111111111" };
 const SOL = { id: "wallet-sol", address: RECORDED.taker };
+const OWN = "0x2222222222222222222222222222222222222222";
 const TOKEN = "0x532f27101965dd16442E59d40670FaF5eBB142E4";
 const SAFE = { is_open_source: "1", buy_tax: "0", sell_tax: "0", is_honeypot: "0" };
 const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -76,6 +79,10 @@ function answer(u, body, init) {
 
 function privyApi(u, body, init) {
   if (u.endsWith("/jwks.json")) return { json: { keys: [{ ...identity.publicKey.export({ format: "jwk" }), kid: "k1" }] } };
+  if (u.endsWith("/v1/policies")) {
+    w.policies = [...(w.policies ?? []), body];
+    return { json: { id: body.chain_type === "solana" ? "pol-sol" : "pol-evm" } };
+  }
   if (u.includes("/users/")) return { json: { linked_accounts: w.accounts } };
   if (u.endsWith("/rpc")) {
     // The request must carry a signature only this server's key can make.
@@ -100,6 +107,14 @@ function evmSend(tx) {
   const hash = `0xhash${w.sent.length}`;
   const logs = [];
   if (tx.data.startsWith("0x095ea7b3")) w.allowance = BigInt(`0x${tx.data.slice(74)}`);
+  else if (tx.data.startsWith("0x23b872dd")) {
+    const amount = BigInt(`0x${tx.data.slice(138)}`);
+    w.drawn = (w.drawn ?? 0n) + amount;
+    w.own -= amount;
+    w.allowed -= amount;
+    w.balances[tx.to.toLowerCase()] += amount;
+    logs.push({ address: tx.to, topics: [TRANSFER, `0x${tx.data.slice(10, 74)}`, `0x${tx.data.slice(74, 138)}`], data: hex(amount) });
+  }
   else {
     const [from, to] = [`0x${tx.data.slice(34, 74)}`, `0x${tx.data.slice(98, 138)}`];
     const amount = w.allowance;
@@ -115,7 +130,9 @@ function evmRpc({ method, params }) {
   if (method === "eth_getTransactionReceipt") return w.noReceipt ? null : (w.receipts[params[0]] ?? null);
   const { to, data } = params[0];
   if (data.startsWith("0x313ce567")) return hex(to.toLowerCase() === TOKEN.toLowerCase() ? 6 : CHAINS.base.usdcDecimals);
-  if (data.startsWith("0xdd62ed3e")) return hex(w.allowance);
+  const owner = `0x${data.slice(34, 74)}`;
+  if (data.startsWith("0xdd62ed3e")) return hex(owner === OWN ? (w.allowed ?? 0n) : w.allowance);
+  if (owner === OWN) return hex(w.own ?? 0n);
   return hex(w.balances[to.toLowerCase()] ?? 0n);
 }
 function solRpc({ method }) {
@@ -283,6 +300,12 @@ test("connecting proves the user, the wallet and the exact permission", async ()
   assert.equal((await post("tg:42", "/wallet/connect", { accessToken: token({}, { audience: "other-app" }) })).status, 401);
   assert.equal((await post("tg:42", "/wallet/connect", { accessToken: "nonsense" })).status, 401);
   assert.equal((await post("tg:7", "/wallet/connect", { accessToken: token() })).status, 403);
+  assert.equal((await post("tg:42", "/wallet/connect", { accessToken: token() })).status, 409, "the rules come first");
+  const rules = await post("tg:42", "/wallet/rules", { accessToken: token() });
+  assert.deepEqual(rules.body.policies, { solana: "pol-sol", ethereum: "pol-evm" }, rules.body.error);
+  await post("tg:42", "/wallet/rules", { accessToken: token() });
+  assert.equal(w.policies.length, 2, "made once, then reused");
+  assert.ok(w.policies.every((p) => p.owner_id === "rules-owner" && p.rules.every((r) => r.name.length <= 50)));
   for (const signers of [[], [{ signer_id: "quorum", override_policy_ids: [] }], [{ signer_id: "quorum", override_policy_ids: ["loose-policy"] }]]) {
     w.signers = signers;
     assert.equal((await post("tg:42", "/wallet/connect", { accessToken: token() })).status, 409);
@@ -328,9 +351,15 @@ test("confirming a proposal places it once, and not after the price has moved", 
 });
 
 test("the permission allows swaps and nothing else", () => {
-  const all = JSON.stringify(POLICIES);
-  assert.ok(!/personal_sign|signMessage|exportPrivateKey|"\*"|Transfer/.test(all));
-  assert.ok(Object.values(POLICIES).every((p) => p.rules.every((r) => r.action === "ALLOW" && r.conditions.length)));
+  const mine = policiesFor({ evm: EVM.address, solana: SOL.address });
+  assert.ok(!/personal_sign|signMessage|exportPrivateKey|"\*"/.test(JSON.stringify(mine)));
+  // Money may only ever move into this person's own trading wallet.
+  const moves = Object.values(mine).flatMap((p) => p.rules).filter((r) => /transfer/i.test(JSON.stringify(r)));
+  assert.equal(moves.length, 2);
+  const limit = (r, field) => r.conditions.find((c) => c.field === field);
+  assert.deepEqual([limit(moves[0], "transferFrom.to").operator, limit(moves[0], "transferFrom.to").value], ["eq", EVM.address]);
+  assert.deepEqual([limit(moves[1], "TransferChecked.destination").operator, limit(moves[1], "TransferChecked.destination").value], ["eq", tokenAccount(SOL.address, CHAINS.solana.usdc)]);
+  assert.ok(Object.values(mine).every((p) => p.rules.every((r) => r.action === "ALLOW" && r.conditions.length)));
   assert.equal(canonical({ b: 1, a: [undefined, { d: null, c: "é" }] }), '{"a":[null,{"c":"é","d":null}],"b":1}');
   assert.ok(signRequest({ method: "POST", url: "u", body: {}, headers: {} }).length > 60);
   assert.deepEqual([toRaw(20, 18), toRaw(0.1, 6), toRaw(NaN, 6), toRaw(-1, 6)], [20n * 10n ** 18n, 100_000n, 0n, 0n]);
@@ -342,4 +371,87 @@ test("token checks explain why a coin is unsafe", () => {
   assert.equal(tokenRisks("evm", { is_open_source: "1" }).length, 2, "unknown fees are a risk");
   assert.deepEqual(tokenRisks("evm", { is_open_source: "1", is_in_cex: { listed: "1" } }), []);
   assert.match(tokenRisks("solana", { freezable: { status: "1" } })[0], /freeze/);
+});
+
+const ask = async (device, path, body, method = "POST") => {
+  const r = await realFetch(`${base}/api${path}`, { method, headers: { "content-type": "application/json", ...(device ? { authorization: `Bearer ${issueToken(device)}` } : {}) }, body: body && JSON.stringify(body) });
+  return { status: r.status, body: await r.json() };
+};
+
+test("linking a wallet counts only once the chain shows the allowance, and the pass opens nothing else", async () => {
+  const d = await user();
+  assert.equal((await ask(d, "/wallet/link", { chain: "base", cap_usd: 1 })).status, 400);
+  assert.equal((await ask(d, "/wallet/link", { chain: "doge", cap_usd: 50 })).status, 400);
+  assert.equal((await ask(await user({ trading_wallet: undefined }), "/wallet/link", { chain: "base", cap_usd: 50 })).status, 409);
+  const { token } = (await ask(d, "/wallet/link", { chain: "base", cap_usd: 50 })).body;
+  const asSession = await realFetch(`${base}/api/settings`, { headers: { authorization: `Bearer ${token}` } });
+  assert.equal(asSession.status, 401, "a link pass is not a sign-in");
+  assert.equal((await ask(null, "/link/prepare", { token: issueToken(d) })).status, 401, "and a sign-in is not a link pass");
+  assert.ok(!Buffer.from(token.split(".").at(-1), "hex").toString("latin1").includes(d), "the pass does not show whose it is");
+  const real = Date.now;
+  Date.now = () => real() + 16 * 60_000;
+  const late = await ask(null, "/link/prepare", { token });
+  Date.now = real;
+  assert.equal(late.status, 401, "it runs out");
+
+  w.own = 80_000_000n;
+  w.allowed = 0n;
+  const about = (await ask(null, "/link/prepare", { token })).body;
+  assert.deepEqual([about.spender, about.cap_usd, about.chain.id], [EVM.address, 50, 8453]);
+  const ready = (await ask(null, "/link/prepare", { token, owner: OWN })).body;
+  assert.deepEqual([ready.usdc, ready.cap_raw, ready.fees_raw], [80, "50000000", "0"]);
+  w.native = 0n;
+  assert.ok(BigInt((await ask(null, "/link/prepare", { token, owner: OWN })).body.fees_raw) > 0n, "an empty trading wallet is topped up for fees");
+  w.native = 10n ** 17n;
+  assert.equal((await ask(null, "/link/prepare", { token, owner: EVM.address })).status, 400, "not the trading wallet itself");
+
+  assert.equal((await ask(null, "/link/confirm", { token, owner: OWN })).body.done, false);
+  assert.equal((await getSettings(d)).linked_wallets, undefined);
+  w.allowed = 50_000_000n;
+  assert.equal((await ask(null, "/link/confirm", { token, owner: OWN })).body.done, true);
+  const view = (await ask(d, "/wallet", undefined, "GET")).body;
+  assert.deepEqual(view.linked.map((l) => [l.chain, l.address, l.usdc, l.allowed_usd, l.usable_usd]), [["base", OWN, 80, 50, 50]]);
+
+  // Taking it back: the owner sets the allowance to nothing, then the link goes.
+  const off = (await ask(d, "/wallet/link", { chain: "base", cap_usd: 0 })).body.token;
+  assert.equal((await ask(null, "/link/confirm", { token: off, owner: OWN })).body.done, false);
+  w.allowed = 0n;
+  assert.equal((await ask(null, "/link/confirm", { token: off, owner: OWN })).body.done, true);
+  assert.deepEqual((await getSettings(d)).linked_wallets, []);
+});
+
+test("a purchase draws only what is missing from the linked wallet, and stays inside the allowance", async () => {
+  const linked = { linked_wallets: [{ chain: "base", address: OWN, cap_usd: 50, linked_at: "now" }] };
+  const usdc = CHAINS.base.usdc.toLowerCase();
+  w.balances[usdc] = 5_000_000n;
+  w.own = 80_000_000n;
+  w.allowed = 50_000_000n;
+  const o = await executeOrder(await user(linked), plan());
+  assert.equal(o.status, "filled_live", o.note);
+  assert.equal(w.drawn, 15_000_000n, "$5 was already there, so $15 was drawn");
+  assert.equal(w.sent[0].to, CHAINS.base.usdc);
+  assert.equal(w.sent[0].data.slice(74, 138), pad(EVM.address).slice(2), "into the trading wallet");
+
+  for (const [own, allowed, why] of [[80_000_000n, 2_000_000n, /nearly used up/], [80_000_000n, 0n, /used up, or you removed it/], [1_000_000n, 50_000_000n, /linked wallet has \$1\.00/]]) {
+    Object.assign(w, { own, allowed, drawn: 0n, sent: [] });
+    w.balances[usdc] = 0n;
+    const no = await executeOrder(await user(linked), plan());
+    assert.equal(no.status, "live_failed");
+    assert.match(no.note, why);
+    assert.equal(w.sent.length, 0, "nothing moved");
+  }
+  Object.assign(w, { own: 80_000_000n, allowed: 50_000_000n, noReceipt: true });
+});
+
+test("the Solana draw is one token transfer that only the trading wallet signs", () => {
+  const own = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
+  const t = readTransaction(drawTransaction({ owner: own, wallet: SOL.address, amount: 15_000_000n, blockhash: own }));
+  assert.deepEqual([t.payer, t.signers, t.instructions.length, t.instructions[0].program], [SOL.address, 1, 1, TOKEN_PROGRAM]);
+  assert.deepEqual([t.instructions[0].data[0], t.instructions[0].data.readBigUInt64LE(1), t.instructions[0].data[9]], [12, 15_000_000n, 6]);
+});
+
+test("the app still gets dollars while the currency service is down", async () => {
+  const r = await ask(null, "/fx", undefined, "GET");
+  assert.equal(r.status, 200);
+  assert.equal(r.body.rates.USD, 1);
 });

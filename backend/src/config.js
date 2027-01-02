@@ -54,7 +54,7 @@ export const config = {
     timeoutMs: Number(process.env.LLM_TIMEOUT_MS || 4000),
   },
   /**
-   * Trading wallets for on-chain coins. All six come from `npm run privy:setup`;
+   * Trading wallets for on-chain coins. All five come from `npm run privy:setup`;
    * with any missing, on-chain trades stay in practice mode.
    */
   privy: {
@@ -62,7 +62,7 @@ export const config = {
     appSecret: process.env.PRIVY_APP_SECRET || "",
     authorizationKey: process.env.PRIVY_AUTHORIZATION_KEY || "",
     signerId: process.env.PRIVY_SIGNER_ID || "",
-    policies: { ethereum: process.env.PRIVY_POLICY_EVM || "", solana: process.env.PRIVY_POLICY_SOLANA || "" },
+    policyOwnerId: process.env.PRIVY_POLICY_OWNER_ID || "",
   },
   jupiterApiKey: process.env.JUPITER_API_KEY || "",
   /** Your own chain connections, tried before the free public ones. */

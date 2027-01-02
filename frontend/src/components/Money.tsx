@@ -205,6 +205,7 @@ export function MoneyCard({ live, account: a, onAccount, report, picks, onAutopi
             <Figure label="Finished"><span className={pnlTone(a.finished_usd)}>{fmtSigned(a.finished_usd, amount)}</span></Figure>
           </dl>
           {live && a.cash_usd === null && <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">{a.connected ? "We can't read your balance right now. Your trades are not affected." : <>Connect an exchange or a trading wallet under <Link to="/account" className="font-semibold underline">Account</Link> to begin.</>}</p>}
+          {live && a.value_usd !== null && Boolean(a.unread?.length) && <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">Without {a.unread!.join(", ")}, which could not be read just now.</p>}
           {a.unpriced > 0 && <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">{a.unpriced === 1 ? "One open trade has" : `${a.unpriced} open trades have`} no price right now, so what you paid is shown instead.</p>}
         </>
       )}

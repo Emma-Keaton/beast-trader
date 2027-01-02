@@ -111,6 +111,12 @@ const VENUES = {
 };
 export const okxTickers = (rows, ending) => rows.filter((t) => t.instId.endsWith(ending)).map((t) => ({ symbol: t.instId.slice(0, -ending.length), bid: +t.bidPx, ask: +t.askPx, volume: +t.volCcy24h * (ending === "-USDT" ? 1 : +t.last) }));
 export const orderBook = (venue, symbol) => VENUES[venue].book(symbol);
+/** Exchanges where gaps are looked for. Others can be connected, but don't count here. */
+export const ARB_EXCHANGES = Object.keys(VENUES);
+export const venueTickers = async (id) => {
+  if (!VENUES[id]) throw new Error(`${id} has no open price list here`);
+  return VENUES[id].tickers();
+};
 export const venueName = (id) => VENUES[id]?.name ?? id;
 
 /* ── price gaps ───────────────────────────────────────────────────────────── */

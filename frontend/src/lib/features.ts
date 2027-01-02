@@ -56,7 +56,7 @@ export const FEATURES = [
   {
     id: "wallet", path: "/account/wallet", title: "Trading wallet",
     what: "A separate wallet for newer coins that exchanges don't sell. It belongs to you.",
-    how: "You send it money from Phantom, MetaMask or an exchange. Beast can swap coins inside it, but can never send your money away.",
+    how: "Link your own wallet, such as Phantom or MetaMask, with one approval and a limit, or send money over. Beast can swap coins inside it, but can never send your money away.",
     use: "Not needed for practice. When you are ready, the page walks you through it step by step.",
   },
   {

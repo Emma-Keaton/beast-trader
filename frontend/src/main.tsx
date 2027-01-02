@@ -1,4 +1,4 @@
-import { Component, StrictMode, useEffect, useState, type ReactNode } from "react";
+import { Component, StrictMode, Suspense, lazy, useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import App from "./App";
@@ -60,15 +60,21 @@ class CrashScreen extends Component<{ children: ReactNode }, { failed: boolean }
   }
 }
 
+/** Opened inside someone's own wallet, where there is no Telegram to sign in with. It needs none of the app. */
+const LinkPage = lazy(() => import("./pages/LinkPage"));
+const linkPass = window.location.pathname.match(/^\/link\/([\w.-]+)$/)?.[1];
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <CrashScreen>
-      <BrowserRouter>
-        <CurrencyProvider>
-          <Splash />
-          <App />
-        </CurrencyProvider>
-      </BrowserRouter>
+      {linkPass ? <Suspense fallback={null}><LinkPage token={linkPass} /></Suspense> : (
+        <BrowserRouter>
+          <CurrencyProvider>
+            <Splash />
+            <App />
+          </CurrencyProvider>
+        </BrowserRouter>
+      )}
     </CrashScreen>
   </StrictMode>,
 );
