@@ -36,7 +36,7 @@ export async function alertOrder(deviceId, o) {
 
 export async function alertSettled(deviceId, o) {
   const icon = Number(o.pnl_usd) > 0 ? "🟢" : "🔴";
-  await alert(deviceId, `${icon} <b>${modeName(o)} trade result: ${signedUsd(o.pnl_usd)}</b>\n${o.venue === "arb" ? "Arbitrage on" : esc(o.side)} ${esc(o.symbol)} · ${(o.pnl_pct * 100).toFixed(2)}% after fees`);
+  await alert(deviceId, `${icon} <b>${modeName(o)} trade result: ${signedUsd(o.pnl_usd)}</b>\n${o.venue === "arb" ? "Arbitrage on" : esc(o.side)} ${esc(o.symbol)} · ${(o.pnl_pct * 100).toFixed(2)}% after fees${o.venue === "arb" && o.rationale ? `\n${esc(o.rationale)}` : ""}`, openApp("See the trade", "/trades/finished"));
 }
 
 /** An automatic sale that did not go through needs the user's attention. */

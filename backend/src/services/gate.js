@@ -323,7 +323,7 @@ export async function liveReadiness(deviceId) {
     liveTradingEnabled(),
     liveTradingEnabled()
       ? "real-money trading is open in this app"
-      : "real-money trading has not been opened in this app yet (the owner sets LIVE_TRADING_ENABLED)",
+      : "real-money trading is not open in this app yet",
   );
 
   // The user has to have seen it work for them, on paper, before real money.

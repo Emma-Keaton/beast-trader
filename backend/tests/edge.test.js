@@ -159,7 +159,7 @@ test("a live order is refused at the venue while the kill switch is off", async 
       model_basis: "ensemble",
     });
     assert.equal(row.status, "queued_live", "must park, never attempt a real order");
-    assert.match(row.note, /LIVE_TRADING_ENABLED/);
+    assert.match(row.note, /closed for the whole app/);
     // Critically: no venue order id, i.e. nothing reached an exchange.
     assert.equal(row.venue_order_id ?? null, null);
   } finally {

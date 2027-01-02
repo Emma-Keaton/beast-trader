@@ -9,6 +9,7 @@
  */
 
 import { config } from "../config.js";
+import { arbValue } from "./arbitrage.js";
 import { tradingPair } from "./exchange.js";
 import { marketSnapshot } from "./snapshot.js";
 import { chainBreaker, profileFor, allChainStatus } from "../ml/chains.js";
@@ -19,7 +20,7 @@ import { sizeFor } from "./evidence.js";
 import { followed, freshPicks, standings } from "./lab.js";
 import { choiceOf } from "./performers.js";
 import { checkPrerequisites, liveReadiness } from "./gate.js";
-import { planOrder, executeOrder, riskOf } from "./executor.js";
+import { planOrder, executeOrder, liveTradingEnabled, riskOf, settleOrder } from "./executor.js";
 import { alertOrder, alertProposal } from "./tradealerts.js";
 import { findRows, getSettings, insertRow } from "../store.js";
 import { PROPOSAL_STATUS, buildProposal, isLive } from "./assisted.js";
@@ -65,6 +66,7 @@ export function logDecision(entry) {
  */
 export async function considerPick({ deviceId, pick, settings, snapshotFn = marketSnapshot }) {
   const { symbol, chain } = pick;
+  if (settings?.trading_mode === "live" && !liveTradingEnabled()) return { action: "skipped", reasons: ["real-money trading is closed for the whole app right now"], quiet: true };
   const profile = profileFor(chain);
   const breaker = chainBreaker(chain);
   if (!breaker.canTrade()) return { action: "skipped", reasons: [`${profile.label} is halted: ${breaker.reason}`] };
@@ -169,14 +171,16 @@ export async function copyArbitrage(deviceId, trades) {
   let copied = 0;
   for (const t of trades.filter((x) => allowed.has(x.strategy))) {
     const open = await findRows("orders", { device_id: deviceId, status: "filled_paper", mode: "paper" }, { limit: 100 });
-    if (open.length >= risk.maxOpenPositions || open.some((o) => o.lab_trade_id === t.id)) continue;
+    if (open.length >= risk.maxOpenPositions || (await findRows("orders", { device_id: deviceId, lab_trade_id: t.id, mode: "paper" }, { limit: 1 })).length) continue;
     const budget = Math.min(profileFor("cex").maxNotionalUsd, risk.maxOrderUsd, settings.max_order_usd ?? Infinity);
     const plan = planOrder({ symbol: t.symbol, chain: "cex", source: "arb", price_usd: 1 }, { signal: "LONG", reason: t.evidence.lines.join(" "), model: t.strategy, basis: "strategy" }, { ...settings, trading_mode: "paper", max_order_usd: budget });
     if (!plan || plan.notional_usd < PRACTICE.minTrade) continue;
     Object.assign(plan, { venue: "arb", token_mint: t.token_mint, stop_loss: null, take_profit: null, strategy: t.strategy, lab_trade_id: t.id, due_at: t.due_at });
     const order = await executeOrder(deviceId, plan);
-    await alertOrder(deviceId, order);
     if (order.status === "filled_paper") copied++;
+    // Both sides of a price gap are done at once, so it goes straight to the finished trades and the balance.
+    const value = order.status === "filled_paper" && t.strategy === "arb_gap" ? await arbValue(t.token_mint).catch(() => null) : null;
+    if (!(value && (await settleOrder(order, value, { why: "both sides were closed", cost: costOf("arb") })))) await alertOrder(deviceId, order);
   }
   return copied;
 }

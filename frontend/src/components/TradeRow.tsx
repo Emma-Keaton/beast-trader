@@ -7,7 +7,7 @@ import { fmtSigned, isOpen, tradeStatus } from "../lib/format";
 const why = (o: Order) => (o.strategy ? strategyName(o.strategy) : o.source_id ? "From a tip" : "Your choice");
 
 /** One trade, in words. */
-export function TradeRow({ order: o, action, now }: { order: Order; action?: ReactNode; /** What it would make if sold now. */ now?: { price: number; pnl_usd: number; pnl_pct: number } }) {
+export function TradeRow({ order: o, action, now, balance }: { order: Order; action?: ReactNode; /** The practice balance once this trade had finished. */ balance?: number; /** What it would make if sold now. */ now?: { price: number; pnl_usd: number; pnl_pct: number } }) {
   const { fmt, amount } = useCurrency();
   const done = o.status === "settled";
   // Two trades at once, so there is no single price to show.
@@ -34,6 +34,7 @@ export function TradeRow({ order: o, action, now }: { order: Order; action?: Rea
         <p className={`tnum shrink-0 text-right font-mono text-sm font-semibold ${result.usd >= 0 ? "text-green-600 dark:text-bull" : "text-red-600 dark:text-bear"}`}>
           {fmtSigned(result.usd, amount)}
           {result.pct != null && <span className="block text-xs font-normal">{(result.pct * 100).toFixed(arb ? 2 : 1)}%</span>}
+          {balance != null && <span className="mt-0.5 block text-xs font-normal text-slate-500 dark:text-slate-400">Balance {amount(balance)}</span>}
         </p>
       )}
       {action}

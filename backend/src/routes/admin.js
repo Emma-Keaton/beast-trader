@@ -8,8 +8,9 @@ import { ah } from "./index.js";
 import { rateLimit } from "../core/ratelimit.js";
 import { isAdmin, record, setBlocked } from "../services/access.js";
 import { decisions, overview, trades, users } from "../services/admin.js";
-import { JOBS, pauseJob, runJob } from "../services/jobs.js";
+import { JOBS, alertAdmins, pauseJob, runJob } from "../services/jobs.js";
 import { clearStops, setKillSwitch, stops } from "../services/safety.js";
+import { SWITCHES, setSwitch } from "../services/switches.js";
 import { setStrategyForAll } from "../services/lab.js";
 import { strategyOf } from "../ml/lab/strategies.js";
 import { editSettings, findRows } from "../store.js";
@@ -46,6 +47,21 @@ adminRouter.post("/safety", ah(async (req, res) => {
     await SAFETY[action](req.deviceId);
   }
   await record(req.deviceId, `safety:${action}`, id ?? null);
+  res.json({ ok: true });
+}));
+
+/** Open or close real money for the whole app. Nobody's own choice is changed. */
+adminRouter.put("/real-money/:name", ah(async (req, res) => {
+  const { name } = req.params;
+  const { on, confirm } = req.body ?? {};
+  if (!SWITCHES.includes(name)) return res.status(404).json({ error: "no such switch" });
+  if (typeof on !== "boolean") return res.status(400).json({ error: "on must be true or false" });
+  if (on && confirm !== true) return res.status(400).json({ error: "Opening real money has to be confirmed." });
+  const problem = await setSwitch(name, on, req.deviceId);
+  if (problem) return res.status(409).json({ error: problem });
+  await record(req.deviceId, `real_money:${on ? "open" : "close"}`, name);
+  // Every admin hears of it, so a stolen session can't do this quietly.
+  await alertAdmins(`${on ? "🔓" : "🔒"} <b>Real-money ${name} was ${on ? "opened" : "closed"} for the whole app</b>\nIf this was not you, close it in the admin area now.`);
   res.json({ ok: true });
 }));
 

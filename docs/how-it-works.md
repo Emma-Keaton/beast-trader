@@ -96,11 +96,11 @@ Discover shows what it is watching, and which coins come closest to a purchase.
   has paid 15% a year for three days, and closes under 5%, after 30 days, or if the price rises 50%.
 
 These trades are copied into practice accounts at once, and skipped for people who confirm each
-trade, because the prices would be gone. They don't count towards unlocking real money.
+trade, because the prices would be gone. A price gap is bought and sold at the same moment, so it
+appears under Finished trades and in the balance straight away. They don't count towards unlocking real money.
 
-**With real money** (`services/livearb.js`): built for price gaps, and closed until the owner sets
-`LIVE_ARBITRAGE_ENABLED=true` next to `LIVE_TRADING_ENABLED=true`. Each person then switches it on
-for themselves, and the strategy must be Proven. It needs USDT on the exchange that buys and the
+**With real money** (`services/livearb.js`): built for price gaps, and closed until the admin opens it
+(see [Safety](#safety)). Each person then switches it on for themselves, under Trading rules, and the strategy must be Proven. It needs USDT on the exchange that buys and the
 coin on the one that sells, because a transfer takes longer than a gap lasts. It sells coins the
 person already holds and buys the same amount back. Both orders go out together, at prices where
 even the worst fill covers the fees. If only one side fills, the difference is traded back at once.
@@ -110,7 +110,14 @@ fees stay on practice money: they need a futures account, which the app doesn't 
 ### Strategies the AI writes
 
 Once a week the training also writes its own rules (`ml/lab/inventor.js`). A rule is data: two to
-four conditions from a fixed list, a stop loss, a target and a time limit. It is never code.
+four conditions from a fixed list of 37, a stop loss, a target and a time limit. It is never code.
+
+The search starts from ideas in open-source projects (`ml/lab/library.js` names each source), such
+as Supertrend, MACD and Bollinger bounces. They were rewritten as rules; no code was copied. On two
+years of 40 coins most of them lost money after costs, above all the ones that follow a trend. The
+two that made money in both halves became strategies of their own, on practice money: **Far below
+average** and **Tired sellers**. Extra model inputs in the style of Qlib and the 101 Alphas
+were tested too, and left out because they didn't help reliably.
 
 1. About 480 rules are written, and the best are changed and mixed, on the first half of history.
 2. The best ten are tested on the next quarter. The more are tested, the stronger the proof needed.
@@ -222,7 +229,7 @@ traded, the referee, and the results of every source. Without it the app works a
 **One gate.** Every real order, from the AI, a tip or a button, passes the same list of checks
 in `services/gate.js`. Each check answers with a reason. Real money needs all of these:
 
-1. `LIVE_TRADING_ENABLED=true` on the server.
+1. The admin opened real-money trading, under Admin > Status (`services/switches.js`).
 2. The user switched to real money and confirmed it.
 3. For the AI: a Proven strategy, and a profit from that user's own practice trades.
 4. An order inside the user's limits: size, total, daily loss.
@@ -230,6 +237,12 @@ in `services/gate.js`. Each check answers with a reason. Real money needs all of
    stop losses and targets working. Only Stop everything switches selling off too.
 
 Going back to practice is always allowed, with no conditions.
+
+**The admin's two switches** open real-money trading and real-money arbitrage for the whole app.
+They work at once, on every server, and are read again before each real order. Opening one moves
+nobody to real money. Closing trading stops purchases and closes arbitrage too, while coins already
+held are still sold at their stops. `LIVE_TRADING_ENABLED=false` or `LIVE_ARBITRAGE_ENABLED=false`
+on the server keeps a switch closed whatever the admin area says.
 
 **Limits per network.** On-chain coins have stricter ones, because the money in a pool can
 disappear before a stop loss works. An unknown amount in the pool counts as too little.

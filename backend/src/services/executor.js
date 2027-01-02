@@ -1,3 +1,4 @@
+import { liveArbitrageEnabled, liveExitsEnabled, liveTradingEnabled } from "./switches.js";
 import { config } from "../config.js";
 import { alertSettled } from "./tradealerts.js";
 import { sizePosition } from "../ml/sizing.js";
@@ -12,25 +13,7 @@ import { costOf } from "../ml/lab/record.js";
 import { resolveHorizonMs } from "../ml/paper.js";
 import { everyRow, findRows, getSettings, insertRow, listCollection, updateRow, updateWhere } from "../store.js";
 
-/**
- * Deployment-level switch for real-money execution.
- *
- * Deliberately read from the environment on every call rather than captured once
- * at import, so flipping it does not require a restart to take effect — the
- * person who turns it on should not have to redeploy to believe it worked, and
- * the person who turns it off should not have to wait for a rolling restart to
- * be believed.
- *
- * Absent or anything other than the exact string "true" means off. A typo like
- * "1" or "yes" fails closed, which is the correct direction for a flag whose
- * absence permits money to move.
- */
-export function liveTradingEnabled() {
-  return String(process.env.LIVE_TRADING_ENABLED ?? "").trim().toLowerCase() === "true";
-}
-
-/** Real-money arbitrage has a flag of its own, and needs the one above as well. */
-export const liveArbitrageEnabled = () => liveTradingEnabled() && String(process.env.LIVE_ARBITRAGE_ENABLED ?? "").trim().toLowerCase() === "true";
+export { liveArbitrageEnabled, liveExitsEnabled, liveTradingEnabled };
 
 /**
  * Execution planner + order executor.
@@ -152,8 +135,8 @@ export function planOrder(snapshot, prediction, risk) {
  *  1. `plan.mode` must be live at all.
  *  2. The trade gate must have passed — this function is not the gate, and
  *     callers are expected to have run `checkPrerequisites()`. Auto-exec does.
- *  3. `LIVE_TRADING_ENABLED` must be set in the environment. A second, deliberate
- *     switch *in the server process*, separate from the per-device mode. The
+ *  3. Real money must be open for the whole app (`switches.js`). A second,
+ *     deliberate switch of the admin's, separate from the per-device mode. The
  *     device mode says "this user consented"; this says "this deployment is
  *     allowed to move money at all". A compromised or misconfigured client
  *     cannot enable it, and a local demo of the app cannot reach a real account.
@@ -174,12 +157,12 @@ export async function executeOrder(deviceId, plan, opts = {}) {
   if (plan.mode === "live") {
     if (plan.venue === "arb") return insertRow("orders", { device_id: deviceId, ...plan, status: "blocked", note: "arbitrage needs two orders at once, so it can't be placed as a single one" });
     // Gate 3: deployment-level kill switch.
-    if (!liveTradingEnabled()) {
+    if (plan.side === "SELL" ? !liveExitsEnabled() : !liveTradingEnabled()) {
       return insertRow("orders", {
         device_id: deviceId,
         ...plan,
         status: "queued_live",
-        note: "live execution disabled — set LIVE_TRADING_ENABLED=true on the server to allow real orders",
+        note: "real-money trading is closed for the whole app right now",
       });
     }
     const refuse = (note) => insertRow("orders", { device_id: deviceId, ...plan, status: "blocked", note });

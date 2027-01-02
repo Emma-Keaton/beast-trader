@@ -3,6 +3,7 @@ import { Check, Minus } from "lucide-react";
 import { api, type DeviceSettings, type RiskResult } from "../../lib/api";
 import { useAppState } from "../../lib/state";
 import { Choice, PageHead } from "../../components/Section";
+import { RealArbitrage } from "../../components/RealArbitrage";
 import { Help } from "../../components/Guide";
 import { useToast } from "../../components/Toast";
 import { Card, ConfirmModal, SkeletonRows } from "../../components/ui";
@@ -98,6 +99,7 @@ export default function Rules() {
                 { value: "live", title: "Real money", hint: "Places real orders on your exchange or trading wallet." },
               ]}
             />
+            {live && ready?.open === false && <p role="alert" className="rounded-control bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">Real money is closed for the whole app right now, so nothing new is bought. Coins you already hold are still sold at their stop loss or target.</p>}
             {live && <p className="text-sm text-slate-600 dark:text-slate-300">Switching to practice doesn't sell what you hold. Beast stops watching those coins until you switch back, so sell them first if you want to be out.</p>}
             {!live && ready && !ready.ready && (
               <div className="rounded-control border border-slate-200 p-4 dark:border-slate-700">
@@ -122,6 +124,8 @@ export default function Rules() {
             {live && s.trade_authority === "auto" && <div className="mt-4 rounded-control border border-red-600/60 p-4 text-sm"><p className="font-semibold">Beast is trading real money without asking</p><ul className="mt-2 list-disc space-y-1 pl-5 text-slate-600 dark:text-slate-300"><FundingAdvice /></ul></div>}
             <Help topic="live" label="Compare these" />
           </Card>
+
+          {ready && <Card className="px-5 py-4"><RealArbitrage r={ready.real_arbitrage} busy={busy} onChange={(on) => run(async () => setS(await api.saveSettings({ real_arbitrage: on })))} /></Card>}
 
           <Card className="p-5">
             <h2 id="risk-label" className="font-display font-bold">How much risk?</h2>

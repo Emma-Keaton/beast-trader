@@ -7,6 +7,7 @@
  *
  * All values for bar `i` use bars up to and including `i`, never later ones.
  */
+import { awesome, cci, deviation, direction, fairPrice, macd, moneyFlow, quickRsi, risingRun, sar, stochastic, supertrend, thrust, tiredSellers, together } from "./indicators.js";
 
 /** Bars are four hours long. */
 export const BAR_MS = 4 * 3600_000;
@@ -51,6 +52,25 @@ export const STRATEGIES = {
     enter: (c, i, p) => {
       const range = c.high[i] - c.low[i];
       return c.volume[i] > p.times * c.avgVolume[i] && c.close[i] > c.open[i] && range > 0 && (c.close[i] - c.low[i]) / range > 0.66;
+    },
+  },
+  /** The two ideas from open-source projects (see `library.js`) that made money in both halves of two years of prices. */
+  bounce: {
+    name: "Far below average",
+    plain: "Buys when a coin has fallen unusually far below its recent average, aiming for the way back.",
+    variants: withMarket(pairs([{ rsi: 30 }, { rsi: 35 }, { average: 200 }], [{ stop: 3, target: 2, maxBars: 18 }, { stop: 3, target: 3, maxBars: 18 }])),
+    enter: (c, i, p) => {
+      const far = (k) => c.close[k] < c.sma(20)[k] - 2 * deviation(c)[k] && (p.rsi ? c.rsi[k] < p.rsi : c.close[k] > c.sma(p.average)[k]);
+      return far(i) && !far(i - 1);
+    },
+  },
+  tired: {
+    name: "Tired sellers",
+    plain: "Buys after a long, steady fall, when sellers usually run out.",
+    variants: withMarket(pairs([{ run: 9, rsi: 35 }, { run: 9, rsi: 40 }, { run: 13, rsi: 40 }], [{ stop: 2.5, target: 3, maxBars: 18 }, { stop: 3, target: 2, maxBars: 18 }])),
+    enter: (c, i, p) => {
+      const spent = (k) => tiredSellers(c)[k] >= p.run && c.rsi[k] < p.rsi;
+      return spent(i) && !spent(i - 1);
     },
   },
   /**
@@ -122,6 +142,27 @@ const CHECKS = {
   closes_low: (c, v) => c.close.map((x, i) => c.high[i] > c.low[i] && (x - c.low[i]) / (c.high[i] - c.low[i]) <= v),
   calm: (c, v) => c.atr.map((x, i) => x / c.close[i] < v),
   wild: (c, v) => c.atr.map((x, i) => x / c.close[i] > v),
+  turning_up: (c) => macd(c).line.map((x, i) => x > macd(c).signal[i]),
+  averages_up: (c, v) => c.sma(20).map((x, i) => x > c.sma(v)[i]),
+  trending: (c, v) => direction(c).adx.map((x, i) => x > v && direction(c).plus[i] > direction(c).minus[i]),
+  above_trail: (c, v) => supertrend(c, v).map((x) => x > 0),
+  dots_below: (c) => sar(c).map((x) => x > 0),
+  far_below: (c, v) => c.close.map((x, i) => x < c.sma(20)[i] - v * deviation(c)[i]),
+  far_above: (c, v) => c.close.map((x, i) => x > c.sma(20)[i] + v * deviation(c)[i]),
+  squeezed: (c, v) => c.close.map((_, i) => 2 * deviation(c)[i] < v * c.atr[i]),
+  low_turn: (c, v) => stochastic(c).k.map((x, i) => i > 0 && x < v && x > stochastic(c).d[i] && stochastic(c).k[i - 1] <= stochastic(c).d[i - 1]),
+  stretched_down: (c, v) => cci(c).map((x) => x < -v),
+  money_left: (c, v) => moneyFlow(c).map((x) => x < v),
+  panic: (c, v) => quickRsi(c).map((x) => x < v),
+  above_paid: (c, v) => c.close.map((x, i) => x > fairPrice(c, v)[i]),
+  below_paid: (c, v) => c.close.map((x, i) => x < fairPrice(c, v)[i]),
+  speeding_up: (c) => awesome(c).map((x) => x > 0),
+  rising_run: (c, v) => risingRun(c).map((x) => x >= v),
+  tired_sellers: (c, v) => tiredSellers(c).map((x) => x >= v),
+  hammer: (c, v) => c.close.map((x, i) => Math.min(x, c.open[i]) - c.low[i] > v * Math.abs(x - c.open[i]) && Math.min(x, c.open[i]) - c.low[i] > 0.6 * (c.high[i] - c.low[i])),
+  burst: (c, v) => c.close.map((x, i) => i > 0 && x - c.close[i - 1] > v * c.atr[i - 1]),
+  day_break: (c, v) => c.close.map((x, i) => i >= 6 && x > c.close[i - 6] + v * thrust(c)[i - 6]),
+  trade_against: (c, v) => together(c).map((x) => x < -v),
 };
 export const CHECK_IDS = Object.keys(CHECKS);
 const INVENTED = {

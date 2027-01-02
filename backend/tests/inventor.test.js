@@ -60,6 +60,27 @@ test("a rule never sees later bars, and is bought once per move", () => {
   assert.ok(run(1200).every((r) => r.t >= bars[WARMUP].t));
 });
 
+test("every condition happens sometimes, never sees later bars, and reads the same from the 260 bars the live app loads", () => {
+  const d = prices(11, 1500, true);
+  const bars = d.t.map((t, i) => ({ t, o: d.o[i], h: d.h[i], l: d.l[i], c: d.c[i], v: d.v[i] }));
+  const all = series(bars);
+  const read = (c, is, value) => {
+    strategyOf("ai_0000000000").enter(c, c.n - 1, { when: [{ is, value }] });
+    return c.once(`is:${is}:${value}`, () => assert.fail("not worked out"));
+  };
+  const ends = [700, 901, 1222, 1400].map((end) => [end, series(bars.slice(end - 259, end + 1))]);
+  for (const is of CHECK_IDS) {
+    let hits = 0;
+    for (const value of CONDITIONS[is].values) {
+      const whole = read(all, is, value);
+      hits += whole.reduce((s, x) => s + x, 0);
+      for (const [end, part] of ends) assert.equal(read(part, is, value)[259], whole[end], `${is} ${value} at ${end}`);
+    }
+    // Made-up prices have no quiet spells, squeezes or runs of every kind.
+    if (!["calm", "wild", "squeezed", "trade_against"].includes(is)) assert.ok(hits > 0, `${is} never happens`);
+  }
+});
+
 test("the search finds a real pattern, and adds nothing when there is none", () => {
   const found = inventWide(dataset(true), { core: ["BTC", "AAA"], seed: 3, size: SMALL });
   assert.ok(found.made.length >= 1, JSON.stringify(found));

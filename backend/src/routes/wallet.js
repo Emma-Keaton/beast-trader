@@ -4,7 +4,7 @@ import { config } from "../config.js";
 import { editSettings, findRows, getSettings } from "../store.js";
 import { rateLimit } from "../core/ratelimit.js";
 import { capabilities } from "../services/capabilities.js";
-import { liveTradingEnabled } from "../services/executor.js";
+import { liveExitsEnabled, liveTradingEnabled } from "../services/executor.js";
 import { syncSafety } from "../services/safety.js";
 import { DAILY_LIMIT, balances, connectWallet, publicWallet, walletConfig, walletEnabled } from "../services/onchain/wallet.js";
 import { isEvmAddress, isSolanaAddress } from "../services/onchain/chains.js";
@@ -78,7 +78,7 @@ walletRouter.put("/wallet/limit", ah(async (req, res) => {
 
 /** Sell one position now, at the user's request. */
 walletRouter.post("/wallet/positions/:id/sell", perUser(6), ah(async (req, res) => {
-  if (!liveTradingEnabled()) return res.status(409).json({ error: "Live trading is switched off on the server. You can still move your coins out from this page." });
+  if (!liveExitsEnabled()) return res.status(409).json({ error: "Real money is switched off for the whole app. You can still move your coins out from this page." });
   const safety = await syncSafety();
   if (!safety.ok || safety.exitsHalted) return res.status(409).json({ error: "Trading is paused for everyone right now. You can still move your coins out from this page." });
   const [order] = await findRows("orders", { id: req.params.id, device_id: req.deviceId, mode: "live", venue: "dex" }, { limit: 1 });

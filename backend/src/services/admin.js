@@ -4,7 +4,7 @@ import { clientHealth } from "../core/http.js";
 import { everyRow, findRows, verifySupabase } from "../store.js";
 import { blockedUsers } from "./access.js";
 import { capabilities } from "./capabilities.js";
-import { liveArbitrageEnabled, liveTradingEnabled } from "./executor.js";
+import { switchState } from "./switches.js";
 import { jobReport } from "./jobs.js";
 import { standings, strategiesOffForAll } from "./lab.js";
 import { sourceHealth } from "./marketflow.js";
@@ -29,8 +29,7 @@ export async function overview(now = Date.now()) {
     problems: productionProblems(),
     database: { connected: database.connected, detail: database.detail },
     network: config.network,
-    live_enabled: liveTradingEnabled(),
-    live_arbitrage_enabled: liveArbitrageEnabled(),
+    real_money: switchState(),
     wallets_enabled: walletEnabled(),
     safety: { ...safety, stops: stops() },
     users: { total: rows.length, new_24h: rows.filter((r) => now - Date.parse(r.created_at) < DAY).length, live: rows.filter((r) => r.settings?.trading_mode === "live").length, blocked: Object.keys(blocked).length },

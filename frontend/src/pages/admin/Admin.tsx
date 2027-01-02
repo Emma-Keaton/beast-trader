@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
-import { api, type AdminAction, type AdminJob, type AdminOverview, type AdminUser, type Order } from "../../lib/api";
+import { api, type AdminAction, type AdminJob, type AdminOverview, type AdminUser, type Order, type RealMoneySwitch } from "../../lib/api";
 import { fmtSigned, isOpen, tradeStatus } from "../../lib/format";
 import { useAppState } from "../../lib/state";
 import { PageHead, Switch, Tabs } from "../../components/Section";
@@ -108,6 +108,34 @@ function Safety({ o, load }: { o: AdminOverview; load: () => Promise<unknown> })
   );
 }
 
+const OPENING: Record<RealMoneySwitch, { title: string; body: string }> = {
+  trading: { title: "Open real-money trading for everyone?", body: "Nobody is moved to real money by this. Each person still has to pass the practice checks, connect an exchange or wallet, and switch it on under Trading rules. From then on Beast places real orders for them, and they can lose money." },
+  arbitrage: { title: "Open real-money arbitrage for everyone?", body: "Each person still has to switch it on, and the strategy must be proven first. It has only been tested with simulated exchanges, so try it on your own account with a small amount before telling anyone else." },
+};
+
+/** Whether the app may use real money at all. People decide for their own account after that. */
+function RealMoney({ o, load }: { o: AdminOverview; load: () => Promise<unknown> }) {
+  const { busy, act } = useAct(load);
+  const [ask, setAsk] = useState<RealMoneySwitch | null>(null);
+  const { trading, arbitrage } = o.real_money;
+  const set = (name: RealMoneySwitch, on: boolean) => act(name, () => api.adminRealMoney(name, on), `Real-money ${name} is ${on ? "open" : "closed"} for everyone`);
+  const change = (name: RealMoneySwitch) => (on: boolean) => (on ? setAsk(name) : void set(name, false));
+  const fixed = "Kept closed by a setting on the server.";
+  return (
+    <section>
+      <Heading>Real money</Heading>
+      <Card className={cx("px-4", LIST)}>
+        <div className="py-2"><Switch title="Real-money trading" checked={trading.on} disabled={Boolean(busy) || trading.locked} onChange={change("trading")}
+          hint={trading.locked ? fixed : trading.on ? `Open. ${o.users.live} ${o.users.live === 1 ? "person uses" : "people use"} real money. Closing it stops new purchases; coins already held are still sold at their stops.` : "Closed. Everyone uses practice money."} /></div>
+        <div className="py-2"><Switch title="Real-money arbitrage" checked={arbitrage.on} disabled={Boolean(busy) || arbitrage.locked || !trading.on} onChange={change("arbitrage")}
+          hint={arbitrage.locked ? fixed : !trading.on ? "Open real-money trading first." : arbitrage.on ? "Open. Each person switches it on for themselves." : "Closed. Arbitrage uses practice money."} /></div>
+      </Card>
+      <ConfirmModal open={Boolean(ask)} title={ask ? OPENING[ask].title : ""} body={<p>{ask && OPENING[ask].body}</p>} confirmLabel="Open it" cancelLabel="Keep it closed" destructive busy={Boolean(busy)}
+        onCancel={() => setAsk(null)} onConfirm={() => ask && void set(ask, true).then(() => setAsk(null))} />
+    </section>
+  );
+}
+
 function Status() {
   const { data: o, error, load } = useLive(api.adminOverview);
   const { busy, act } = useAct(load);
@@ -123,6 +151,7 @@ function Status() {
       {error && <Trouble>{error}</Trouble>}
       {problems.length > 0 && <Trouble>{problems.map((p) => <span key={p} className="block">{p}</span>)}</Trouble>}
       <Safety o={o} load={load} />
+      <RealMoney o={o} load={load} />
 
       <section>
         <Heading>Trades</Heading>
@@ -155,8 +184,7 @@ function Status() {
         <Card className={LIST}>
           <Row label="Users">{o.users.total}{o.users.new_24h ? `, ${o.users.new_24h} new today` : ""}</Row>
           <Row label="Using real money">{o.users.live}</Row>
-          <Row label={<>Real-money trading<span className={cx("block", hint)}>Set on the server, not here</span></>}><Tag tone={o.live_enabled ? "warn" : "plain"}>{o.live_enabled ? `Open, ${o.network}` : "Closed"}</Tag></Row>
-          <Row label="Real-money arbitrage"><Tag tone={o.live_arbitrage_enabled ? "warn" : "plain"}>{o.live_arbitrage_enabled ? "Open" : "Closed"}</Tag></Row>
+          <Row label="Orders go to">{o.network === "mainnet" ? "The real markets" : "A test network"}</Row>
           <Row label="Trading wallets">{o.wallets_enabled ? "Set up" : "Not set up yet"}</Row>
           <Row label="Database"><Tag tone={o.database.connected ? "good" : "bad"}>{o.database.connected ? "Connected" : "Not answering"}</Tag></Row>
         </Card>

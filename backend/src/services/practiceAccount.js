@@ -16,6 +16,12 @@ const startOf = (settings) => Number(settings?.practice?.start_usd) || PRACTICE.
 const money = (n) => Number(n.toFixed(2));
 const sum = (rows, field) => rows.reduce((t, o) => t + (Number(o[field]) || 0), 0);
 
+/** The part of the finished result that came from arbitrage. */
+export const arbitrageOf = (done) => {
+  const rows = done.filter((o) => o.venue === "arb");
+  return { trades: rows.length, usd: money(sum(rows, "pnl_usd")) };
+};
+
 async function trades(deviceId, settings) {
   const since = settings?.practice?.since;
   const mine = (status, opts) => everyRow("orders", { device_id: deviceId, mode: "paper", status }, opts);
@@ -82,6 +88,7 @@ export async function practiceAccount(deviceId, { priceOf = priceNow } = {}) {
     result_pct: Number(((finished + running) / start).toFixed(6)),
     finished: done.length,
     won: done.filter((o) => Number(o.pnl_usd) > 0).length,
+    arbitrage: arbitrageOf(done),
     open: now,
     /** Open trades with no price right now. They count at what was paid. */
     unpriced: rows.length - now.length,

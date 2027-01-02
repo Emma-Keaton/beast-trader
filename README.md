@@ -35,7 +35,7 @@ npm run dev                    # starts both
 ```
 
 Without Supabase settings, data is kept in a local file. Leave `LIVE_TRADING_ENABLED`
-and `LIVE_ARBITRAGE_ENABLED` unset.
+and `LIVE_ARBITRAGE_ENABLED` unset: real money is opened in the admin area.
 
 ```
 npm test        # backend tests

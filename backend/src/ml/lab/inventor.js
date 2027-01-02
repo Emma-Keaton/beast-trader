@@ -37,6 +37,28 @@ export const CONDITIONS = {
   closes_low: { values: [0.15, 0.3], say: () => "it ends the last four hours near the bottom" },
   calm: { values: [0.015, 0.025], say: () => "its price has been calm" },
   wild: { values: [0.03, 0.05], say: () => "its price has been swinging a lot" },
+  // Read from `indicators.js`. Where a condition has nothing to set, its value is 1.
+  turning_up: { values: [1], say: () => "its short-term trend is turning up (MACD)" },
+  averages_up: { values: [50, 200], say: (v) => `its 3-day average is above its ${days(v)} average` },
+  trending: { values: [20, 25, 35], say: () => "it is in a clear upward trend (ADX)" },
+  above_trail: { values: [2, 3], say: () => "its price is above its trailing line (Supertrend)" },
+  dots_below: { values: [1], say: () => "its price is being led upward (parabolic SAR)" },
+  far_below: { values: [1.5, 2, 2.5], say: () => "its price is unusually far below its 3-day average (Bollinger)" },
+  far_above: { values: [1, 2], say: () => "its price breaks far above its 3-day average (Bollinger)" },
+  squeezed: { values: [1.5, 2], say: () => "its price has been squeezed into a narrow range" },
+  low_turn: { values: [20, 30, 50], say: () => "it turns up from the bottom of its range (stochastic)" },
+  stretched_down: { values: [100, 200], say: () => "its price is stretched far down (CCI)" },
+  money_left: { values: [20, 30], say: () => "money has been leaving it (MFI)" },
+  panic: { values: [5, 10, 20], say: () => "it was sold in a short panic" },
+  above_paid: { values: [42, 180], say: (v) => `its price is above what buyers paid over ${days(v)}` },
+  below_paid: { values: [42, 180], say: (v) => `its price is below what buyers paid over ${days(v)}` },
+  speeding_up: { values: [1], say: () => "its rise is speeding up" },
+  rising_run: { values: [2, 4], say: (v) => `it has risen steadily for ${v * 4} hours` },
+  tired_sellers: { values: [9], say: () => "sellers look tired after a long fall" },
+  hammer: { values: [2], say: () => "it fell and was bought straight back up" },
+  burst: { values: [1, 2], say: () => "it jumps much more than usual in four hours" },
+  day_break: { values: [0.5, 0.7], say: () => "it breaks out of its recent daily range" },
+  trade_against: { values: [0.3, 0.6], say: () => "it is traded more the lower it goes" },
 };
 function days(bars) {
   const d = Math.round((bars * 4) / 24);
@@ -47,7 +69,7 @@ const STOPS = [1.5, 2, 2.5, 3];
 const TARGETS = [1.5, 2, 3, 4, 6];
 const HOLDS = [6, 12, 18, 30, 42];
 /** Pairs that say the same thing, or can never both be true. */
-const CLASH = [["above_average", "below_average"], ["new_high", "new_low"], ["rose", "fell"], ["week_up", "week_down"], ["busy", "quiet"], ["oversold", "strong"], ["closes_high", "closes_low"], ["calm", "wild"]];
+const CLASH = [["above_average", "below_average"], ["new_high", "new_low"], ["rose", "fell"], ["week_up", "week_down"], ["busy", "quiet"], ["oversold", "strong"], ["closes_high", "closes_low"], ["calm", "wild"], ["above_paid", "below_paid"], ["far_below", "far_above"]];
 
 /** Only what this file could have written itself. Returns a clean copy, or null. */
 export function validRule(r) {
@@ -63,8 +85,8 @@ export function validRule(r) {
 
 export const ruleId = (r) => `ai_${createHash("sha256").update(JSON.stringify(validRule(r))).digest("hex").slice(0, 10)}`;
 
-const MOOD = [["new_high", "Breakout"], ["new_low", "Bottom"], ["oversold", "Rebound"], ["fell", "Dip"], ["week_down", "Comeback"], ["rose", "Momentum"], ["week_up", "Climber"], ["strong", "Strength"], ["below_average", "Bargain"], ["above_average", "Uptrend"]];
-const STYLE = [["busy", "Busy"], ["quiet", "Quiet"], ["calm", "Calm"], ["wild", "Wild"], ["closes_high", "Strong-finish"], ["closes_low", "Weak-finish"]];
+const MOOD = [["new_high", "Breakout"], ["day_break", "Breakout"], ["far_above", "Breakout"], ["burst", "Jump"], ["hammer", "Rebound"], ["low_turn", "Rebound"], ["panic", "Panic"], ["tired_sellers", "Turnaround"], ["far_below", "Bounce"], ["stretched_down", "Bounce"], ["money_left", "Bounce"], ["new_low", "Bottom"], ["oversold", "Rebound"], ["fell", "Dip"], ["week_down", "Comeback"], ["rose", "Momentum"], ["week_up", "Climber"], ["strong", "Strength"], ["below_average", "Bargain"], ["above_average", "Uptrend"], ["trending", "Trend"], ["above_trail", "Trend"], ["dots_below", "Trend"], ["averages_up", "Trend"], ["turning_up", "Turn"], ["speeding_up", "Turn"], ["rising_run", "Climber"], ["below_paid", "Bargain"], ["above_paid", "Uptrend"]];
+const STYLE = [["busy", "Busy"], ["quiet", "Quiet"], ["calm", "Calm"], ["wild", "Wild"], ["closes_high", "Strong-finish"], ["closes_low", "Weak-finish"], ["squeezed", "Squeezed"], ["trade_against", "Contrary"]];
 /** A name people can tell apart, and a sentence that says exactly what it does. */
 export function describe(r) {
   const has = (list) => list.find(([id]) => r.when.some((c) => c.is === id))?.[1];
@@ -158,7 +180,7 @@ export function invent(coins, { cutA, cutB }, { known = new Set(), ideas = [], s
   };
   const best = (n) => [...tried.values()].filter((t) => Number.isFinite(t.score)).sort((a, b) => b.score - a.score).slice(0, n);
 
-  for (const i of ideas.map(validRule).filter(Boolean).slice(0, 40)) attempt(i);
+  for (const i of ideas.map(validRule).filter(Boolean).slice(0, 80)) attempt(i);
   for (let i = 0; i < size.first; i++) attempt(write(rand));
   for (let round = 0; round < size.rounds; round++) {
     const top = best(20);

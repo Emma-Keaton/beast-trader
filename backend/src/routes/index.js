@@ -30,7 +30,7 @@ import {
 import { marketSnapshot, crossCheck } from "../services/snapshot.js";
 import { clientHealth } from "../core/http.js";
 import { research } from "../services/research.js";
-import { executeOrder, planOrder, liveArbitrageEnabled, liveTradingEnabled, settleOrder } from "../services/executor.js";
+import { executeOrder, planOrder, liveArbitrageEnabled, liveExitsEnabled, liveTradingEnabled, settleOrder } from "../services/executor.js";
 import { resumeArbitrage } from "../services/livearb.js";
 import { manualRefresh, runOnce } from "../services/poller.js";
 import { modelInfo } from "../ml/registry.js";
@@ -460,7 +460,7 @@ deviceRouter.get("/strategies", ah(async (req, res) => {
   const [lab, practice, settings, paused] = await Promise.all([labReport(), practiceRecord(req.deviceId), getSettings(req.deviceId), strategiesOffForAll()]);
   const off = Array.isArray(settings?.strategies_off) ? settings.strategies_off : [];
   res.json({ ...lab, strategies: lab.strategies.map((s) => ({ ...s, on: !off.includes(s.id), paused: paused.includes(s.id) })), practice, autopilot: settings?.autopilot !== false, only_my_coins: settings?.only_my_coins === true,
-    real_arbitrage: { open: liveArbitrageEnabled(), on: settings?.real_arbitrage === true, live: settings?.trading_mode === "live" && settings?.trade_authority === "auto", stopped: settings?.real_arbitrage_stopped ?? null } });
+    real_arbitrage: arbitrageChoice(settings) });
 }));
 
 /** Turn one strategy on or off for this user. */
@@ -485,8 +485,12 @@ deviceRouter.put("/progress", ah(async (req, res) => {
   res.json(await setProgress(req.deviceId, req.body));
 }));
 
+/** `open` for the whole app, `on` for this person, `live` when they trade real money without being asked. */
+const arbitrageChoice = (s) => ({ open: liveArbitrageEnabled(), on: s?.real_arbitrage === true, live: s?.trading_mode === "live" && s?.trade_authority === "auto", stopped: s?.real_arbitrage_stopped ?? null });
+
 deviceRouter.get("/live/readiness", ah(async (req, res) => {
-  res.json(await liveReadinessFor(req.deviceId));
+  const [ready, settings] = await Promise.all([liveReadinessFor(req.deviceId), getSettings(req.deviceId)]);
+  res.json({ ...ready, open: liveTradingEnabled(), real_arbitrage: arbitrageChoice(settings) });
 }));
 
 // trades (paper by default)
@@ -522,7 +526,7 @@ deviceRouter.post("/trades/:id/close", rateLimit({ max: 10, key: (req) => req.de
   const closed = () => res.status(409).json({ error: "This trade is already closed or being sold." });
   if (o.status !== "filled_paper" && o.status !== "filled_live") return closed();
   if (o.mode === "live") {
-    if (!liveTradingEnabled()) return res.status(409).json({ error: "Live trading is switched off on the server. You can still sell on the exchange or move your coins out." });
+    if (!liveExitsEnabled()) return res.status(409).json({ error: "Real money is switched off for the whole app. You can still sell on the exchange or move your coins out." });
     const safety = await syncSafety();
     if (!safety.ok || safety.exitsHalted) return res.status(409).json({ error: "Trading is paused for everyone right now. You can still sell on the exchange or move your coins out." });
     if (o.venue === "dex") {

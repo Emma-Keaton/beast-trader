@@ -3,6 +3,7 @@ import express from "express";
 import { config } from "./config.js";
 import { requireDevice } from "./auth.js";
 import { rateLimit } from "./core/ratelimit.js";
+import { syncSwitches } from "./services/switches.js";
 import { refuseBlocked } from "./services/access.js";
 import { publicRouter, deviceRouter } from "./routes/index.js";
 import { signalsRouter } from "./routes/signals.js";
@@ -23,6 +24,9 @@ export function createApp() {
   });
   app.use(cors({ origin: config.corsOrigins.length ? config.corsOrigins : !config.production }));
   app.use(express.json({ limit: "256kb" }));
+
+  // What the admin opened or closed reaches every server within seconds. Orders check again themselves.
+  app.use("/api", (_req, _res, next) => void syncSwitches(5000).finally(next));
 
   // Machine callers authenticate with their own secrets, before device auth.
   app.use("/api/cron", cronRouter);

@@ -168,7 +168,7 @@ function Flow({ view, reload }: Props) {
           <button type="button" className="btn-secondary mt-3" onClick={() => void logout()}>Sign out and use the other login</button>
         </Card>
       )}
-      {!view.server_live && created && <p className="muted-caption">Real trading is switched off on the server for now. You can set everything up, and move your money, at any time.</p>}
+      {!view.server_live && created && <p className="muted-caption">Real-money trading is not open in this app yet. You can set everything up, and move your money, at any time.</p>}
 
       <Step n={1} title="Create your trading wallet" done={created} open={open === 1} onToggle={toggle(1)} topic="wallet">
         {created ? (

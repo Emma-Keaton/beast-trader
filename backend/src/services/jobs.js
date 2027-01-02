@@ -129,7 +129,7 @@ export async function pauseJob(name, on) {
 }
 
 /** Tell the admin once when a job keeps failing, and once when it works again. */
-async function alertAdmins(text) {
+export async function alertAdmins(text) {
   await Promise.allSettled(config.telegram.adminIds.map((id) => sendMessage(id, text)));
 }
 

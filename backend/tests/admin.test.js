@@ -10,6 +10,7 @@ import { checkPrerequisites } from "../src/services/gate.js";
 import { JOBS, jobReport, runJob } from "../src/services/jobs.js";
 import { followed } from "../src/services/lab.js";
 import { liveRisk } from "../src/services/executor.js";
+import { liveArbitrageEnabled, liveExitsEnabled, liveTradingEnabled, syncSwitches } from "../src/services/switches.js";
 import { setKillSwitch, syncSafety } from "../src/services/safety.js";
 import { handleUpdate } from "../src/services/telegram.js";
 import { everyRow, findRows, insertRow, insertRows, loadState, putSettings, saveState } from "../src/store.js";
@@ -172,7 +173,14 @@ test("a declined trade is not offered again, and declining twice is refused", as
   assert.equal((await call(id, `/proposals/${p.id}/decline`, "POST"))[0], 200);
   assert.equal((await call(id, `/proposals/${p.id}/decline`, "POST"))[0], 409);
   const { STRATEGY_IDS } = await import("../src/ml/lab/strategies.js");
+  const [env, before] = [process.env.LIVE_TRADING_ENABLED, await loadState("real_money")];
+  delete process.env.LIVE_TRADING_ENABLED;
+  await saveState("real_money", { trading: true });
+  await syncSwitches();
   const d = await considerPick({ deviceId: id, pick: { ...pick, strategy: STRATEGY_IDS[0] }, settings: { trading_mode: "live" }, snapshotFn: async () => ({ symbol: "SOL", chain: "binance", price_usd: 150, source: "binance" }) });
+  if (env !== undefined) process.env.LIVE_TRADING_ENABLED = env;
+  await saveState("real_money", before ?? {});
+  await syncSwitches();
   assert.deepEqual(d.reasons, ["you already said no to this trade"]);
 });
 
@@ -186,4 +194,50 @@ test("odd input is refused before it reaches the market or the database", async 
   await insertRows("watchlist", Array.from({ length: 100 }, (_, i) => ({ device_id: id, symbol: `C${i}`, chain: "base" })));
   assert.equal((await call(id, "/watchlist", "POST", { symbol: "MORE", chain: "base" }))[0], 400);
   assert.equal((await call(id, "/watchlist/NOTHERE", "DELETE"))[1].removed, false);
+});
+
+test("the admin opens and closes real money for everyone, and nobody's own choice changes", async () => {
+  const env = { LIVE_TRADING_ENABLED: process.env.LIVE_TRADING_ENABLED, LIVE_ARBITRAGE_ENABLED: process.env.LIVE_ARBITRAGE_ENABLED };
+  for (const k of Object.keys(env)) delete process.env[k];
+  const before = await loadState("real_money");
+  await saveState("real_money", {});
+  const other = await user();
+  const put = (who, name, body) => call(who, `/admin/real-money/${name}`, "PUT", body).then(([s]) => s);
+  const seen = async () => (await call(other, "/live/readiness"))[1];
+  try {
+    await syncSwitches();
+    assert.equal(await put(other, "trading", { on: true, confirm: true }), 404);
+    assert.equal(await put(ADMIN, "trading", { on: true }), 400, "opening needs a yes");
+    assert.equal(await put(ADMIN, "trading", { on: "true", confirm: true }), 400);
+    assert.equal(await put(ADMIN, "constructor", { on: true, confirm: true }), 404);
+    assert.equal(await put(ADMIN, "arbitrage", { on: true, confirm: true }), 409, "trading comes first");
+    assert.equal((await seen()).open, false);
+    assert.equal(liveExitsEnabled(), false, "nothing was ever bought");
+
+    assert.equal(await put(ADMIN, "trading", { on: true, confirm: true }), 200);
+    assert.equal(await put(ADMIN, "arbitrage", { on: true, confirm: true }), 200);
+    assert.deepEqual([(await seen()).open, (await seen()).real_arbitrage.open, (await seen()).real_arbitrage.on], [true, true, false]);
+    assert.equal((await call(other, "/capabilities"))[1].trading_mode, "paper", "nobody is moved to real money");
+    assert.equal((await call(ADMIN, "/admin/overview"))[1].real_money.trading.on, true);
+
+    assert.equal(await put(ADMIN, "trading", { on: false }), 200);
+    assert.deepEqual([liveTradingEnabled(), liveArbitrageEnabled(), liveExitsEnabled()], [false, false, true], "stop losses go on working");
+    assert.equal(await put(ADMIN, "trading", { on: true, confirm: true }), 200);
+    assert.equal(liveArbitrageEnabled(), false, "arbitrage does not come back by itself");
+
+    // Another server instance changed it: an order reads it again first.
+    await saveState("real_money", { trading: false });
+    await syncSafety();
+    assert.equal(liveTradingEnabled(), false);
+    const picked = await considerPick({ deviceId: other, pick: { symbol: "SOL", chain: "cex" }, settings: { trading_mode: "live", trade_authority: "auto" } });
+    assert.match(picked.reasons[0], /closed for the whole app/);
+
+    process.env.LIVE_TRADING_ENABLED = "false";
+    assert.equal(await put(ADMIN, "trading", { on: true, confirm: true }), 409, "the server setting wins");
+    assert.ok((await findRows("admin_log", {}, { limit: 20 })).some((r) => r.action === "real_money:open" && r.target === "arbitrage"));
+  } finally {
+    for (const [k, v] of Object.entries(env)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+    await saveState("real_money", before ?? {});
+    await syncSwitches();
+  }
 });

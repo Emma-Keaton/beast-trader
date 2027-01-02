@@ -5,7 +5,7 @@ import { CARRY, GAP, carryValue, currentFees, fillPrice, findGaps, runArbitrage,
 import { copyArbitrage } from "../src/services/autoexec.js";
 import { executeOrder } from "../src/services/executor.js";
 import { freshPicks, report, settle } from "../src/services/lab.js";
-import { closePractice, practiceRecord } from "../src/services/practice.js";
+import { practiceRecord } from "../src/services/practice.js";
 import { practiceAccount } from "../src/services/practiceAccount.js";
 import { readHomes, updateHomes, withHome } from "../src/services/homechain.js";
 import { whereOf } from "../src/services/movers.js";
@@ -125,12 +125,13 @@ test("arbitrage reaches practice accounts at once, never real money, and can't u
   assert.deepEqual(await Promise.all(ids.map((d) => copyArbitrage(d, opened))), [1, 0, 0, 0]);
   assert.equal(await copyArbitrage(auto, opened), 0, "once per trade");
   const [o] = await findRows("orders", { device_id: auto });
-  assert.deepEqual([o.venue, o.mode, o.status, Number(o.filled_price)], ["arb", "paper", "filled_paper", 1]);
-  await closePractice({ now: now + MINUTE });
-  const [done] = await findRows("orders", { device_id: auto });
-  assert.equal(done.status, "settled");
-  assert.ok(Math.abs(Number(done.pnl_pct) - 0.0085) < 1e-6, String(done.pnl_pct));
-  assert.ok((await practiceAccount(auto)).value_usd > 1000);
+  assert.deepEqual([o.venue, o.mode, o.status, Number(o.filled_price)], ["arb", "paper", "settled", 1], "both sides are done at once");
+  assert.ok(Math.abs(Number(o.pnl_pct) - 0.0085) < 1e-6, String(o.pnl_pct));
+  assert.match(o.rationale, /Bought on OKX at .* and sold on KuCoin/);
+  const account = await practiceAccount(auto);
+  assert.equal(account.value_usd, Number((1000 + Number(o.pnl_usd)).toFixed(2)));
+  assert.equal(account.cash_usd, account.value_usd, "the money is free again");
+  assert.deepEqual(account.arbitrage, { trades: 1, usd: account.finished_usd });
   assert.equal((await practiceRecord(auto)).trades, 0);
   const refused = await executeOrder(live, { symbol: "GAPA", chain: "cex", venue: "arb", side: "BUY", qty: 1, notional_usd: 10, limit_price: 1, mode: "live", token_mint: "x" }, { confirmedByUser: true });
   assert.equal(refused.status, "blocked");

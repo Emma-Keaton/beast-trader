@@ -9,7 +9,7 @@
 import { everyRow, getSettings, updateRow, updateWhere } from "../store.js";
 import { recordLive } from "../ml/chains.js";
 import { fetchBalance, fetchFills, placeOrder, tradingPair } from "./exchange.js";
-import { creditSource, liveTradingEnabled } from "./executor.js";
+import { creditSource, liveExitsEnabled } from "./executor.js";
 import { priceNow } from "./lab.js";
 import { exitReason } from "./onchain/trade.js";
 import { persistBreakers, syncSafety } from "./safety.js";
@@ -89,7 +89,7 @@ async function reconcile(o, fills) {
 /** Every minute, for every user with coins the app bought on an exchange. */
 export async function manageExchangePositions({ priceOf = priceNow, sell, balance, fills = fetchFills, budgetMs = 100_000 } = {}) {
   const out = { open: 0, sold: 0, failed: 0 };
-  if (!liveTradingEnabled()) return { ...out, off: true };
+  if (!liveExitsEnabled()) return { ...out, off: true };
   const deadline = Date.now() + budgetMs;
   const rows = (await Promise.all(["filled_live", "closing", "submitting", "submitted_live"].map((status) => live({ status })))).flat();
   if (!rows.length) return out;

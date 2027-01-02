@@ -262,6 +262,9 @@ export interface Strategy {
   on: boolean;
 }
 
+/** `open` for the whole app, `on` for this person, `live` when they trade real money without being asked. */
+export interface ArbitrageChoice { open: boolean; on: boolean; live: boolean; stopped: { at: string; reason: string } | null }
+
 /** What the AI looked at last. `score` is its chance of a win, and it buys from `needs` up. */
 export interface Watched { at: string; coins: number; chains?: number; closest: { symbol: string; chain: string; score: number; needs: number }[] }
 export interface Watching { listed: Watched | null; onchain: Watched | null }
@@ -290,7 +293,7 @@ export interface StrategyReport {
     fees: { open: number; best: { symbol: string; yearly: number }[] };
   } | null;
   /** `open`: the owner allows it. `live`: this user trades real money without being asked. */
-  real_arbitrage?: { open: boolean; on: boolean; live: boolean; stopped: { at: string; reason: string } | null };
+  real_arbitrage?: ArbitrageChoice;
   /** The last time the AI wrote strategies. */
   writing?: { at: string; tried: number; checked: number; added: string[] } | null;
   trades: LabTrade[];
@@ -383,6 +386,9 @@ export const api = {
       checks: { name: string; passed: boolean; detail: string }[];
       failures: { name: string; passed: boolean; detail: string }[];
       note: string;
+      /** Real money is open for the whole app. */
+      open: boolean;
+      real_arbitrage: ArbitrageChoice;
     }>("/api/live/readiness"),
   /**
    * The risk slider. One control, three sectors.
@@ -461,6 +467,7 @@ export const api = {
   adminDecisions: () => request<AdminDecision[]>("/api/admin/decisions"),
   adminLog: () => request<{ id: string; action: string; target: string | null; created_at: string }[]>("/api/admin/log"),
   adminSafety: (body: AdminAction) => request("/api/admin/safety", { method: "POST", body: JSON.stringify(body) }),
+  adminRealMoney: (name: RealMoneySwitch, on: boolean) => request(`/api/admin/real-money/${name}`, { method: "PUT", body: JSON.stringify({ on, confirm: on }) }),
   adminJob: (name: string, action: "run" | "pause" | "resume") => request(`/api/admin/jobs/${name}`, { method: "POST", body: JSON.stringify({ action }) }),
   adminUser: (id: string, action: string) => request(`/api/admin/users/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ action }) }),
   adminStrategy: (id: string, on: boolean) => request(`/api/admin/strategies/${id}`, { method: "PUT", body: JSON.stringify({ on }) }),
@@ -481,13 +488,14 @@ export interface AdminJob {
   fails?: number;
   result?: Record<string, unknown> | null;
 }
+export type RealMoneySwitch = "trading" | "arbitrage";
 interface AdminTotals { open: number; open_usd: number; finished_24h: number; result_24h: number }
 export interface AdminOverview {
   problems: string[];
   database: { connected: boolean; detail: string };
   network: string;
-  live_enabled: boolean;
-  live_arbitrage_enabled?: boolean;
+  /** `locked`: a server setting keeps it closed. */
+  real_money: Record<RealMoneySwitch, { on: boolean; locked: boolean }> & { at: string | null };
   wallets_enabled: boolean;
   safety: { halted: boolean; exitsHalted: boolean; reason: string; at: string | null; stops: { id: string; state: "closed" | "warning" | "open"; reason: string }[] };
   users: { total: number; new_24h: number; live: number; blocked: number };
@@ -624,6 +632,8 @@ export interface Portfolio {
   result_pct: number | null;
   finished: number;
   won: number;
+  /** The part of `finished_usd` that came from arbitrage. */
+  arbitrage: { trades: number; usd: number };
   open: { id: string; symbol: string; price: number; pnl_usd: number; pnl_pct: number }[];
   unpriced: number;
   /** The practice balances to choose from. */

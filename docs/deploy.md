@@ -3,8 +3,8 @@
 One backend (`backend/`), one web app (`frontend/`), one database. Everything
 here fits the free plans.
 
-Start in practice mode. `LIVE_TRADING_ENABLED` stays unset until you decide
-otherwise.
+The app starts in practice mode. You open real money later in the admin area, so leave
+`LIVE_TRADING_ENABLED` and `LIVE_ARBITRAGE_ENABLED` unset.
 
 **Shortcut:** once the Supabase project (with `schema.sql` run) and the two Vercel projects exist,
 `npm run cloud:connect` in `backend/` does the secret parts of steps 2, 4 and 5: it copies the
@@ -159,7 +159,7 @@ connections such as `SOLANA_RPC_URL` and `BASE_RPC_URL`. The free public ones ar
 otherwise. Set `SOLANA_RPC_URL` before real trading: the public Solana connections
 sometimes refuse requests. Helius and similar services have free plans.
 
-Real orders also need `LIVE_TRADING_ENABLED=true`, and each user must pass the checks
+Real orders also need **Real-money trading** switched on under Admin > Status, and each user must pass the checks
 under **Account > Trading rules**. The AI only uses real money for a strategy marked Proven,
 and only for a user whose own practice trades made a profit.
 
@@ -180,7 +180,7 @@ and only for a user whose own practice trades made a profit.
 | flow | 1 min | large trades on Binance, OKX, Coinbase and Gate.io, futures bets, volume bursts, whale transfers |
 | poll | 2 min | what the AI thinks of each coin people follow |
 | positions | 1 min | sells at the stop loss, target or time limit: practice, trading wallet and exchange |
-| arbitrage | 2 min | compares exchanges and futures fees. Real money only with `LIVE_ARBITRAGE_ENABLED` |
+| arbitrage | 2 min | compares exchanges and futures fees. Real money only when the admin opens it |
 | dex | 10 min | trending pools on seven chains |
 | autoexec | 10 min | looks for strategy trades, then copies them to each user |
 | improve | 6 h | learns from finished trades, updates how much each source counts, tries out new versions |
@@ -201,8 +201,8 @@ How the AI learns from all this is in [how-it-works.md](how-it-works.md).
       the exchange allows it. Vercel's servers have no fixed address on the free plan.
 - [ ] The first order limit under **Account > Trading rules** is an amount you can lose.
 - [ ] `/kill on` and `/kill off` in the bot, or the same buttons under Account, Admin, stop and resume trading.
-- [ ] Only then set `LIVE_TRADING_ENABLED=true` on the backend and redeploy.
-- [ ] Arbitrage with real money has its own switch, `LIVE_ARBITRAGE_ENABLED=true`. Leave it out until
+- [ ] Only then switch on **Real-money trading** under Admin > Status. No redeploy is needed.
+- [ ] Arbitrage with real money has its own switch below it. Leave it closed until
       "Price gaps between exchanges" is Proven and you have tried it yourself with a small amount.
 
 Any key that was ever pasted in a chat, a screenshot or a commit must be replaced first.

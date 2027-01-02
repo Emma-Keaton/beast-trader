@@ -9,7 +9,7 @@ import { everyRow, getSettings, insertRow, updateRow, updateWhere } from "../../
 import { recordLive } from "../../ml/chains.js";
 import { resolveHorizonMs } from "../../ml/paper.js";
 import { pairByAddress } from "../data.js";
-import { creditSource, liveTradingEnabled } from "../executor.js";
+import { creditSource, liveExitsEnabled } from "../executor.js";
 import { persistBreakers, syncSafety } from "../safety.js";
 import { alertSettled, alertTrouble } from "../tradealerts.js";
 import { CHAINS, chainOf, fromRaw, isTokenAddress, sameAddress, toRaw } from "./chains.js";
@@ -196,7 +196,7 @@ async function reconcile(o) {
 /** Every minute: confirm unsettled trades, then sell what reached a stop, target or time limit. */
 export async function managePositions({ priceOf = async (o) => (await pairByAddress(o.chain, o.token_mint))?.price_usd ?? null, budgetMs = 200_000 } = {}) {
   const out = { open: 0, sold: 0, checked: 0, failed: 0 };
-  if (!liveTradingEnabled()) return { ...out, off: true };
+  if (!liveExitsEnabled()) return { ...out, off: true };
   const deadline = Date.now() + budgetMs;
   const rows = (await Promise.all([...PENDING, ...HOLDING].map((status) => liveOrders({ status })))).flat();
   const guard = async (o, fn) => {

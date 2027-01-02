@@ -12,6 +12,7 @@ import { usingSupabase } from "../config.js";
 import { getBreaker } from "../ml/circuit.js";
 import { AUTO_CHAINS, chainBreaker } from "../ml/chains.js";
 import { loadState, saveState } from "../store.js";
+import { syncSwitches } from "./switches.js";
 
 const FIELDS = ["state", "reason", "equity", "peak", "consecutiveLosses", "lastPriceAt", "trippedAt", "history", "seen"];
 const pick = (b) => Object.fromEntries(FIELDS.map((f) => [f, b[f]]));
@@ -30,6 +31,7 @@ export async function syncSafety() {
     const [kill, saved] = await Promise.all([
       loadState("kill_switch"),
       usingSupabase ? loadState("breakers") : null,
+      syncSwitches(),
     ]);
     for (const [key, b] of saved ? all() : []) if (saved[key]) Object.assign(b, saved[key]);
     return { ok: true, halted: Boolean(kill?.halted), exitsHalted: Boolean(kill?.halted && kill.exits), reason: kill?.reason ?? "", by: kill?.by ?? null, at: kill?.at ?? null };

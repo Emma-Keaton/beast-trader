@@ -62,7 +62,7 @@ test("what a strategy sees never changes when later bars arrive", () => {
   const at = 900;
   const [short, long] = [series(all.slice(0, at + 1)), series(all)];
   assert.deepEqual(featuresAt(short, at, short, at), featuresAt(long, at, long, at));
-  for (const id of ["trend", "breakout", "dip", "surge"]) for (const p of STRATEGIES[id].variants) assert.equal(wants(id, p, short, at, short, at), wants(id, p, long, at, long, at));
+  for (const id of ["trend", "breakout", "dip", "surge", "bounce", "tired"]) for (const p of STRATEGIES[id].variants) assert.equal(wants(id, p, short, at, short, at), wants(id, p, long, at, long, at));
 });
 
 test("a replay enters after the signal, pays costs, and assumes the stop came first", () => {
@@ -263,7 +263,7 @@ test("the lab builds strategies, opens practice trades, closes them and keeps sc
   assert.match((await considerPick({ deviceId: device(), pick, settings: {}, snapshotFn: moved })).reasons[0], /moved away/);
 
   // Nothing closes in between; the target closes both.
-  assert.equal((await settle({ priceOf: async () => pick.entry_price })).closed, 0);
+  assert.equal((await settle({ priceOf: async (t) => Number(t.entry_price) })).closed, 0);
   await settle({ priceOf: async (t) => (t.symbol === "SOL" ? pick.take_profit * 1.001 : null) });
   const [done] = await findRows("lab_trades", { id: pick.id });
   assert.equal(done.status, "settled");
